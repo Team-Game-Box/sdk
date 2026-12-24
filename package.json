@@ -6,9 +6,9 @@
   "homepage": "https://tgb.kovalev.app/docs/sdk/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kovdmm/team-game-box-sdk.git"
+    "url": "git+https://github.com/Team-Game-Box/team-game-box-sdk.git"
   },
-  "bugs": "https://github.com/kovdmm/team-game-box-sdk/issues",
+  "bugs": "https://github.com/Team-Game-Box/team-game-box-sdk/issues",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
