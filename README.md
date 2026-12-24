@@ -55,11 +55,12 @@ room.sendToHost({ guess: "cat" });
 |---|---|
 | `await tgb.createRoom({ maxPlayers, hostTimeoutSeconds, state })` | Create a room; I am the host. All fields are optional |
 | `await tgb.joinRoom(code)` | Join a room |
+| `await tgb.createScreenRoom({ maxPlayers, state })` | Create a room run by a shared screen, see [Shared screen](#shared-screen-tv-or-laptop) |
 | `tgb.lastRoomCode()` | Where the player was last time, to come back after a reload |
 
 ### Room data
 
-`room.code`, `room.me`, `room.state`, `room.players` (`[{ id, name, online }]`), `room.host`, `room.isHost`, `room.connection` (`"connecting" | "online" | "reconnecting" | "closed"`).
+`room.code`, `room.me`, `room.state`, `room.players` (`[{ id, name, online }]`), `room.host`, `room.isHost`, `room.screen`, `room.connection` (`"connecting" | "online" | "reconnecting" | "closed"`).
 
 ### Actions
 
@@ -71,6 +72,7 @@ room.sendToHost({ guess: "cat" });
 | `room.sendToHost(data)` | Everyone |
 | `room.transferHost(playerId)` | Host |
 | `room.kick(playerId)` | Host |
+| `room.end()` — end the game, the room closes for everyone | Host |
 | `room.leave()` — leave for good | Everyone |
 | `room.close()` — disconnect without leaving | Everyone |
 
@@ -82,11 +84,48 @@ room.sendToHost({ guess: "cat" });
 | `players` | The player list |
 | `host` | New host id, reason |
 | `message` | Data, sender |
+| `screen` | Whether the screen is online (`true` or `false`) |
 | `connection` | Connection status |
-| `closed` | Why: `left`, `kicked`, `replaced_by_new_connection`, `closed` |
+| `closed` | Why: `left`, `kicked`, `replaced_by_new_connection`, `room_ended`, `screen_timed_out`, `closed` |
 | `error` | `TgbError` with `code` and `message` |
 
 `room.on(...)` returns a function that unsubscribes.
+
+## Shared screen (TV or laptop)
+
+For games like Jackbox: a big screen runs the game, phones are the controllers. The screen is the host but not a player: it is not in `room.players`, takes no place and needs no name.
+
+```js
+import { TGB, roomCodeFromLink } from "@team-game-box/sdk";
+
+// On the big screen: come back to the room after a reload, or create a new one.
+const room = (await tgb.resumeScreenRoom()) ?? (await tgb.createScreenRoom({ maxPlayers: 12, state: { round: 0 } }));
+showQrCode(room.joinLink("https://example.com/play/")); // https://example.com/play/?room=KQZT
+room.on("message", (data, from) => countVote(from, data.vote));
+
+// On a phone, opened from the QR code:
+await tgb.player("Ann");
+const room = await tgb.joinRoom(roomCodeFromLink());
+const showWaiting = () => setWaiting(!room.screen.online); // "Waiting for the host"
+showWaiting();
+room.on("screen", showWaiting);
+room.sendToHost({ vote: playerId });                       // only the screen gets it
+```
+
+| | |
+|---|---|
+| `await tgb.createScreenRoom({ maxPlayers, state })` | Create a room run by this screen. `tgb.player()` is not needed |
+| `await tgb.resumeScreenRoom()` | The room this browser was the screen of, or `null` if there is none or it is closed. If TGB cannot be reached, throws: try again, the room may still be there |
+| `room.screen` | `{ online }`, or `null` if a player hosts the room |
+| `room.isScreen` | Whether I am the screen. `room.isHost` is `true` too, `room.me` and `room.host` are `"screen"` |
+| `room.joinLink(page)` | A link with the room code for a QR code. Without `page`, the current page. The SDK does not draw the QR code: use any library |
+| `roomCodeFromLink(link)` | The code from such a link or `null`. Without `link`, the current page |
+
+- **The host role never moves to a phone.** If the screen goes away, the game waits. The state is on the server, so the screen continues from the same point.
+- **The room waits for 30 minutes.** If the screen does not come back, the room closes and players get `closed` with `screen_timed_out`.
+- **Messages sent while the screen is offline are lost.** Lock the controls until it is back. A lost connection may take up to 45 seconds to notice, so keep in the state who has answered; a phone that is not there after the screen returns sends its answer again.
+- **Secrets stay out of the state:** everyone in the room sees it. The screen can keep them in its own `localStorage` until the reveal.
+- **One browser remembers one screen room.** Open in a second tab, the room closes in the first with `replaced_by_new_connection`. Before starting a new room, end the old one: `room.end()`.
 
 ## Game storage
 

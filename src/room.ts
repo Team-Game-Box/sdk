@@ -5,8 +5,9 @@
 // changes and reports events.
 
 import { Emitter } from "./events.ts";
-import type { Http } from "./http.ts";
+import type { Http, RoomIdentity } from "./http.ts";
 import { TgbError } from "./http.ts";
+import { currentPage, joinLink } from "./join-link.ts";
 import { applyMergePatch, type Json } from "./merge-patch.ts";
 
 export interface RoomPlayer {
@@ -16,13 +17,27 @@ export interface RoomPlayer {
   online: boolean;
 }
 
+/** The shared screen (a TV or a laptop) that runs the room. It is not a player. */
+export interface RoomScreen {
+  /** Whether the screen is connected now. While it is not, the game waits for it. */
+  online: boolean;
+}
+
 export type HostChangeReason = "transferred" | "host_timed_out" | "host_left";
 
 /** Connection status. */
 export type ConnectionStatus = "connecting" | "online" | "reconnecting" | "closed";
 
 /** Why the room was closed for good. */
-export type CloseReason = "left" | "kicked" | "replaced_by_new_connection" | "closed";
+export type CloseReason =
+  | "left"
+  | "kicked"
+  | "replaced_by_new_connection"
+  /** The host or the screen ended the game. */
+  | "room_ended"
+  /** The screen went away and did not come back in time. */
+  | "screen_timed_out"
+  | "closed";
 
 export interface RoomSettings {
   max_players: number;
@@ -36,27 +51,34 @@ export type RoomEvents = {
   players: [players: RoomPlayer[]];
   /** The host changed. */
   host: [hostId: string | null, reason: HostChangeReason];
-  /** A message from a player (`from` is their id) or from the game server (`from` is "server"). */
+  /** The room's screen went offline (the game waits) or came back. */
+  screen: [online: boolean];
+  /** A message. `from` is a player id, "screen" or "server" (the game server). */
   message: [data: Json, from: string];
   connection: [status: ConnectionStatus];
-  /** The room was closed for good: left, kicked, or opened in another tab. */
+  /** The room was closed for good: left, kicked, ended, or opened in another tab. */
   closed: [reason: CloseReason];
   /** The server rejected an action (for example, a guest tried to change the state). */
   error: [error: TgbError];
 };
 
-/** Who to send to: everyone, the host, the game server, one player or several. */
+/** Who to send to: everyone, the host (the screen, if the room has one), the game server, one player or several. */
 export type Recipient = "all" | "host" | "server" | string | string[];
 
 interface RoomSnapshot {
   code: string;
   mode: "server" | "p2p";
   host: string | null;
+  /** Missing if the server is older than the SDK. */
+  screen?: RoomScreen | null;
   players: RoomPlayer[];
   state: Json;
   version: number;
   settings: RoomSettings;
 }
+
+/** The screen's id: `room.host` and `from` in messages. Player ids look like `p_...`. */
+export const SCREEN_ID = "screen";
 
 const RECONNECT_FIRST_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
@@ -68,13 +90,16 @@ const HEARTBEAT_MS = 15_000;
 /** After this many failed reconnects in a row, ask the server whether we may still join. */
 const FAILED_RECONNECTS_BEFORE_CHECK = 3;
 
+/** Errors after which reconnecting makes no sense. */
+const GONE_FOR_GOOD = ["room_not_found", "unknown_player", "unknown_screen", "unknown_key"];
+
 export class Room extends Emitter<RoomEvents> {
   readonly code: string;
-  /** My id in the room. */
+  /** My id in the room. "screen" if I am its screen. */
   readonly me: string;
 
   private readonly http: Http;
-  private readonly playerToken: string;
+  private readonly identity: RoomIdentity;
   private snapshot: RoomSnapshot;
   private status: ConnectionStatus = "connecting";
   private socket: WebSocket | null = null;
@@ -91,11 +116,11 @@ export class Room extends Emitter<RoomEvents> {
   private onVisibility: (() => void) | null = null;
   private firstWelcome: { resolve: () => void; reject: (error: TgbError) => void } | null = null;
 
-  /** @internal Rooms are created by `TGB.createRoom` and `TGB.joinRoom`. */
-  constructor(http: Http, playerToken: string, me: string, snapshot: RoomSnapshot) {
+  /** @internal Rooms are created by `TGB`: `createRoom`, `joinRoom`, `createScreenRoom`. */
+  constructor(http: Http, identity: RoomIdentity, me: string, snapshot: RoomSnapshot) {
     super();
     this.http = http;
-    this.playerToken = playerToken;
+    this.identity = identity;
     this.code = snapshot.code;
     this.me = me;
     this.snapshot = snapshot;
@@ -122,6 +147,25 @@ export class Room extends Emitter<RoomEvents> {
 
   get isHost(): boolean {
     return this.snapshot.host === this.me;
+  }
+
+  /** The screen that runs the room, or `null` if a player hosts it. */
+  get screen(): RoomScreen | null {
+    return this.snapshot.screen ?? null;
+  }
+
+  /** Whether I am the screen of this room. */
+  get isScreen(): boolean {
+    return this.me === SCREEN_ID;
+  }
+
+  /**
+   * A link to join this room, to show as a QR code: `https://.../?room=KQZT`.
+   * `page` is the address of the players' page; by default, the current page.
+   * On that page, `roomCodeFromLink()` returns the code.
+   */
+  joinLink(page: string = currentPage()): string {
+    return joinLink(this.code, page);
   }
 
   get settings(): RoomSettings {
@@ -156,7 +200,7 @@ export class Room extends Emitter<RoomEvents> {
     this.send(data, "host");
   }
 
-  /** Hand over the host role. Host only. */
+  /** Hand over the host role. Host only. A screen cannot hand it over. */
   transferHost(playerId: string): void {
     this.push({ type: "transfer_host", to: playerId });
   }
@@ -166,23 +210,35 @@ export class Room extends Emitter<RoomEvents> {
     this.push({ type: "kick", player: playerId });
   }
 
-  /** Leave the room for good. Without a connection, leaves over HTTP. */
+  /** End the game: close the room for everyone. Host or screen only. */
+  async end(): Promise<void> {
+    if (this.status === "closed") return;
+    await this.http.request(this.path("/end"), { method: "POST", ...this.identity });
+    this.finish("room_ended");
+  }
+
+  /**
+   * Leave the room for good. Without a connection, leaves over HTTP.
+   * A room cannot go on without its screen, so for the screen it is the same as `end()`.
+   */
   async leave(): Promise<void> {
     if (this.status === "closed") return;
+    if (this.isScreen) return this.end();
     if (this.isOnline()) {
       this.push({ type: "leave" });
       return;
     }
-    await this.http.request(`/v1/rooms/${encodeURIComponent(this.code)}/leave`, {
-      method: "POST",
-      playerToken: this.playerToken,
-    });
+    await this.http.request(this.path("/leave"), { method: "POST", ...this.identity });
     this.finish("left");
   }
 
-  /** Disconnect without leaving the room (come back with `joinRoom`). */
+  /** Disconnect without leaving the room (come back with `joinRoom` or `resumeScreenRoom`). */
   close(): void {
     this.finish("closed");
+  }
+
+  private path(action: string): string {
+    return `/v1/rooms/${encodeURIComponent(this.code)}${action}`;
   }
 
   // ---------- connection ----------
@@ -202,7 +258,7 @@ export class Room extends Emitter<RoomEvents> {
 
   private connect(): void {
     this.reconnectTimer = null;
-    const socket = new WebSocket(this.http.liveUrl(this.code, this.playerToken));
+    const socket = new WebSocket(this.http.liveUrl(this.code, this.identity));
     this.socket = socket;
 
     socket.onmessage = (event) => this.receive(String(event.data));
@@ -231,14 +287,12 @@ export class Room extends Emitter<RoomEvents> {
    */
   private async checkStillAllowed(): Promise<void> {
     try {
-      await this.http.request(`/v1/rooms/${encodeURIComponent(this.code)}/join`, {
-        method: "POST",
-        playerToken: this.playerToken,
-      });
+      if (this.isScreen) await this.http.request(this.path("/screen"), this.identity);
+      else await this.http.request(this.path("/join"), { method: "POST", ...this.identity });
     } catch (error) {
       if (!(error instanceof TgbError)) return;
       if (error.code === "kicked") this.finish("kicked");
-      else if (["room_not_found", "unknown_player", "unknown_key"].includes(error.code)) this.finish("closed");
+      else if (GONE_FOR_GOOD.includes(error.code)) this.finish("closed");
     }
   }
 
@@ -302,6 +356,9 @@ export class Room extends Emitter<RoomEvents> {
       case "players":
         this.snapshot = { ...this.snapshot, players: message.players, host: message.host };
         return this.emit("players", message.players);
+      case "screen":
+        this.snapshot = { ...this.snapshot, screen: { online: message.online } };
+        return this.emit("screen", message.online);
       case "host_changed":
         this.snapshot = { ...this.snapshot, host: message.host };
         return this.emit("host", message.host, message.reason);
@@ -316,6 +373,7 @@ export class Room extends Emitter<RoomEvents> {
 
   private onWelcome(room: RoomSnapshot): void {
     const hostChanged = room.host !== this.snapshot.host;
+    const screenWasOnline = this.screen?.online;
     this.snapshot = room;
     this.reconnectDelay = RECONNECT_FIRST_MS;
     this.failedReconnects = 0;
@@ -325,6 +383,7 @@ export class Room extends Emitter<RoomEvents> {
     this.emit("state", room.state);
     this.emit("players", room.players);
     if (hostChanged) this.emit("host", room.host, "host_timed_out");
+    if (this.screen && this.screen.online !== screenWasOnline) this.emit("screen", this.screen.online);
 
     const freshSince = Date.now() - QUEUED_MESSAGE_TTL_MS;
     for (const { text, at } of this.queue.splice(0)) {

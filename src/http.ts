@@ -17,7 +17,11 @@ export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   playerToken?: string;
+  screenToken?: string;
 }
+
+/** Who connects to a room: a player or the room's screen. The token proves it. */
+export type RoomIdentity = { playerToken: string } | { screenToken: string };
 
 export class Http {
   readonly baseUrl: string;
@@ -32,6 +36,7 @@ export class Http {
     const headers: Record<string, string> = { authorization: `Bearer ${this.key}` };
     if (options.body !== undefined) headers["content-type"] = "application/json";
     if (options.playerToken) headers["x-player-token"] = options.playerToken;
+    if (options.screenToken) headers["x-screen-token"] = options.screenToken;
 
     let response: Response;
     try {
@@ -53,9 +58,11 @@ export class Http {
   }
 
   /** The room's WebSocket URL. The key and token are in the URL: browsers cannot set WebSocket headers. */
-  liveUrl(code: string, playerToken: string): string {
+  liveUrl(code: string, identity: RoomIdentity): string {
     const base = this.baseUrl.replace(/^http/, "ws");
-    const query = new URLSearchParams({ key: this.key, player: playerToken });
+    const query = new URLSearchParams({ key: this.key });
+    if ("screenToken" in identity) query.set("screen", identity.screenToken);
+    else query.set("player", identity.playerToken);
     return `${base}/v1/rooms/${encodeURIComponent(code)}/live?${query}`;
   }
 }

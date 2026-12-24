@@ -12,14 +12,15 @@
 // The SDK hides the details: where the state lives, how the connection works,
 // reconnecting after the tab was in the background, and host changes.
 
-import { Http, TgbError } from "./http.ts";
-import { Room, type RoomSnapshot } from "./room.ts";
+import { Http, TgbError, type RoomIdentity } from "./http.ts";
+import { Room, SCREEN_ID, type RoomSnapshot } from "./room.ts";
 import { GameStorage } from "./storage.ts";
 import { Leaderboards } from "./leaderboards.ts";
 
 export { TgbError } from "./http.ts";
 export { Room } from "./room.ts";
-export type { ConnectionStatus, CloseReason, HostChangeReason, Recipient, RoomEvents, RoomPlayer, RoomSettings } from "./room.ts";
+export type { ConnectionStatus, CloseReason, HostChangeReason, Recipient, RoomEvents, RoomPlayer, RoomScreen, RoomSettings } from "./room.ts";
+export { roomCodeFromLink } from "./join-link.ts";
 export { GameStorage, Collection, type StoredDocument, type FindQuery, type FieldCondition } from "./storage.ts";
 export { Leaderboards, Leaderboard, type LeaderboardEntry, type SubmitResult, type TopOptions } from "./leaderboards.ts";
 export { applyMergePatch, createMergePatch, type Json } from "./merge-patch.ts";
@@ -61,6 +62,19 @@ export interface CreateRoomOptions {
   hostTimeoutSeconds?: number;
   /** Initial state. */
   state?: unknown;
+}
+
+export interface CreateScreenRoomOptions {
+  /** How many players can join. The screen is not a player and takes no place. */
+  maxPlayers?: number;
+  /** Initial state. */
+  state?: unknown;
+}
+
+/** The screen's room, remembered in this browser. The token proves that we are its screen. */
+interface StoredScreenRoom {
+  code: string;
+  token: string;
 }
 
 interface StoredPlayer extends PlayerInfo {
@@ -145,7 +159,46 @@ export class TGB {
         state: options.state,
       },
     });
-    return this.enter(snapshot);
+    return this.enterAsPlayer(snapshot);
+  }
+
+  /**
+   * Create a room run by this shared screen (a TV or a laptop), with the phones
+   * as controllers. The screen is the host but not a player: `tgb.player()` is
+   * not needed. The host role never moves to a phone; if the screen goes away,
+   * the game waits for it. This browser remembers the room, see `resumeScreenRoom`.
+   */
+  async createScreenRoom(options: CreateScreenRoomOptions = {}): Promise<Room> {
+    this.requireSupportedRooms();
+    const { screen_token: token, ...snapshot } = await this.http.request<RoomSnapshot & { screen_token: string }>(
+      "/v1/rooms",
+      { method: "POST", body: { screen: true, max_players: options.maxPlayers, state: options.state } },
+    );
+    const saved: StoredScreenRoom = { code: snapshot.code, token };
+    writeJson(this.local, this.storageKey("screen"), saved);
+    return this.enterAsScreen(snapshot, token);
+  }
+
+  /**
+   * Come back to the room this browser was the screen of (after a reload, for
+   * example). `null` if there was none or it is closed: create a new one then.
+   * If the server cannot be reached, throws: the room may still be there.
+   */
+  async resumeScreenRoom(): Promise<Room | null> {
+    this.requireSupportedRooms();
+    const saved = readJson<StoredScreenRoom>(this.local, this.storageKey("screen"));
+    if (!saved) return null;
+    try {
+      const snapshot = await this.http.request<RoomSnapshot>(`/v1/rooms/${encodeURIComponent(saved.code)}/screen`, {
+        screenToken: saved.token,
+      });
+      return await this.enterAsScreen(snapshot, saved.token);
+    } catch (error) {
+      const isGone = error instanceof TgbError && ["room_not_found", "unknown_screen"].includes(error.code);
+      if (!isGone) throw error;
+      this.forgetScreenRoom(saved.token);
+      return null;
+    }
   }
 
   /** Join a room by its code (or come back to it after a page reload). */
@@ -156,7 +209,7 @@ export class TGB {
       method: "POST",
       playerToken: me.token,
     });
-    return this.enter(snapshot);
+    return this.enterAsPlayer(snapshot);
   }
 
   /** The code of the room the player was in last (to come back after a reload). */
@@ -169,19 +222,39 @@ export class TGB {
     this.local.removeItem(this.storageKey("room"));
   }
 
-  private async enter(snapshot: RoomSnapshot): Promise<Room> {
-    if (snapshot.mode === "p2p") {
-      throw new TgbError("not_supported", "p2p rooms are not supported by this SDK version yet");
-    }
+  private async enterAsPlayer(snapshot: RoomSnapshot): Promise<Room> {
     const me = this.requirePlayer();
-    const room = new Room(this.http, me.token, me.id, snapshot);
-    await room.open();
+    const room = await this.openRoom(snapshot, me.id, { playerToken: me.token });
 
     this.local.setItem(this.storageKey("room"), room.code);
     room.on("closed", (reason) => {
-      if (reason === "left" || reason === "kicked") this.forgetLastRoom();
+      const isOver = ["left", "kicked", "room_ended", "screen_timed_out"].includes(reason);
+      if (isOver) this.forgetLastRoom();
     });
     return room;
+  }
+
+  private async enterAsScreen(snapshot: RoomSnapshot, token: string): Promise<Room> {
+    const room = await this.openRoom(snapshot, SCREEN_ID, { screenToken: token });
+    room.on("closed", (reason) => {
+      if (reason === "room_ended") this.forgetScreenRoom(token);
+    });
+    return room;
+  }
+
+  private async openRoom(snapshot: RoomSnapshot, me: string, identity: RoomIdentity): Promise<Room> {
+    if (snapshot.mode === "p2p") {
+      throw new TgbError("not_supported", "p2p rooms are not supported by this SDK version yet");
+    }
+    const room = new Room(this.http, identity, me, snapshot);
+    await room.open();
+    return room;
+  }
+
+  /** Forget the screen's room, unless this browser already remembers a newer one. */
+  private forgetScreenRoom(token: string): void {
+    const key = this.storageKey("screen");
+    if (readJson<StoredScreenRoom>(this.local, key)?.token === token) this.local.removeItem(key);
   }
 
   /** Check before the request, so as not to take a place in the room for nothing. */
