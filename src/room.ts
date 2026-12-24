@@ -1,0 +1,380 @@
+// A room: connection, state, players, host, messages.
+//
+// The game does not have to think about WebSocket: the SDK connects, reconnects
+// after the tab was in the background or the network was lost, applies state
+// changes and reports events.
+
+import { Emitter } from "./events.ts";
+import type { Http } from "./http.ts";
+import { TgbError } from "./http.ts";
+import { applyMergePatch, type Json } from "./merge-patch.ts";
+
+export interface RoomPlayer {
+  id: string;
+  name: string;
+  /** Whether the player is connected now (`false` in a background tab, but still in the room). */
+  online: boolean;
+}
+
+export type HostChangeReason = "transferred" | "host_timed_out" | "host_left";
+
+/** Connection status. */
+export type ConnectionStatus = "connecting" | "online" | "reconnecting" | "closed";
+
+/** Why the room was closed for good. */
+export type CloseReason = "left" | "kicked" | "replaced_by_new_connection" | "closed";
+
+export interface RoomSettings {
+  max_players: number;
+  host_timeout_seconds: number;
+}
+
+export type RoomEvents = {
+  /** The room state changed. Always the whole state: the SDK applies patches itself. */
+  state: [state: Json];
+  /** The player list changed: someone joined, left, went offline or came back. */
+  players: [players: RoomPlayer[]];
+  /** The host changed. */
+  host: [hostId: string | null, reason: HostChangeReason];
+  /** A message from a player (`from` is their id) or from the game server (`from` is "server"). */
+  message: [data: Json, from: string];
+  connection: [status: ConnectionStatus];
+  /** The room was closed for good: left, kicked, or opened in another tab. */
+  closed: [reason: CloseReason];
+  /** The server rejected an action (for example, a guest tried to change the state). */
+  error: [error: TgbError];
+};
+
+/** Who to send to: everyone, the host, the game server, one player or several. */
+export type Recipient = "all" | "host" | "server" | string | string[];
+
+interface RoomSnapshot {
+  code: string;
+  mode: "server" | "p2p";
+  host: string | null;
+  players: RoomPlayer[];
+  state: Json;
+  version: number;
+  settings: RoomSettings;
+}
+
+const RECONNECT_FIRST_MS = 500;
+const RECONNECT_MAX_MS = 10_000;
+const MAX_QUEUED_MESSAGES = 200;
+/** A message that waited for the connection longer than this is outdated and is not sent. */
+const QUEUED_MESSAGE_TTL_MS = 10_000;
+/** While the page is alive, ping this often: it shows the server that we are not frozen. */
+const HEARTBEAT_MS = 15_000;
+/** After this many failed reconnects in a row, ask the server whether we may still join. */
+const FAILED_RECONNECTS_BEFORE_CHECK = 3;
+
+export class Room extends Emitter<RoomEvents> {
+  readonly code: string;
+  /** My id in the room. */
+  readonly me: string;
+
+  private readonly http: Http;
+  private readonly playerToken: string;
+  private snapshot: RoomSnapshot;
+  private status: ConnectionStatus = "connecting";
+  private socket: WebSocket | null = null;
+  private reconnectDelay = RECONNECT_FIRST_MS;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * What to send when the connection is back. Only `send` and `leave`: state
+   * changes, host transfers and kicks are not queued. After a reconnect the host
+   * sees the fresh state and decides again.
+   */
+  private queue: { text: string; at: number }[] = [];
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private failedReconnects = 0;
+  private onVisibility: (() => void) | null = null;
+  private firstWelcome: { resolve: () => void; reject: (error: TgbError) => void } | null = null;
+
+  /** @internal Rooms are created by `TGB.createRoom` and `TGB.joinRoom`. */
+  constructor(http: Http, playerToken: string, me: string, snapshot: RoomSnapshot) {
+    super();
+    this.http = http;
+    this.playerToken = playerToken;
+    this.code = snapshot.code;
+    this.me = me;
+    this.snapshot = snapshot;
+  }
+
+  // ---------- what is in the room now ----------
+
+  get state(): Json {
+    return this.snapshot.state;
+  }
+
+  get players(): RoomPlayer[] {
+    return this.snapshot.players;
+  }
+
+  /** State version: grows by 1 with every change the server accepts. */
+  get version(): number {
+    return this.snapshot.version;
+  }
+
+  get host(): string | null {
+    return this.snapshot.host;
+  }
+
+  get isHost(): boolean {
+    return this.snapshot.host === this.me;
+  }
+
+  get settings(): RoomSettings {
+    return this.snapshot.settings;
+  }
+
+  get connection(): ConnectionStatus {
+    return this.status;
+  }
+
+  // ---------- actions ----------
+
+  /** Replace the whole state. Host only. */
+  setState(state: Json): void {
+    this.push({ type: "set_state", state });
+  }
+
+  /**
+   * Change a part of the state: `updateState({ round: 2 })`. Nested objects
+   * are merged, `null` deletes a field. Host only.
+   */
+  updateState(patch: Json): void {
+    this.push({ type: "patch_state", patch });
+  }
+
+  /** Send data. By default, to everyone except yourself. */
+  send(data: Json, to: Recipient = "all"): void {
+    this.push({ type: "send", to, data });
+  }
+
+  sendToHost(data: Json): void {
+    this.send(data, "host");
+  }
+
+  /** Hand over the host role. Host only. */
+  transferHost(playerId: string): void {
+    this.push({ type: "transfer_host", to: playerId });
+  }
+
+  /** Remove a player for good. Host only. */
+  kick(playerId: string): void {
+    this.push({ type: "kick", player: playerId });
+  }
+
+  /** Leave the room for good. Without a connection, leaves over HTTP. */
+  async leave(): Promise<void> {
+    if (this.status === "closed") return;
+    if (this.isOnline()) {
+      this.push({ type: "leave" });
+      return;
+    }
+    await this.http.request(`/v1/rooms/${encodeURIComponent(this.code)}/leave`, {
+      method: "POST",
+      playerToken: this.playerToken,
+    });
+    this.finish("left");
+  }
+
+  /** Disconnect without leaving the room (come back with `joinRoom`). */
+  close(): void {
+    this.finish("closed");
+  }
+
+  // ---------- connection ----------
+
+  /** @internal Connect and wait for the first `welcome`. */
+  open(): Promise<void> {
+    const ready = new Promise<void>((resolve, reject) => {
+      this.firstWelcome = { resolve, reject };
+    });
+    this.connect();
+    this.watchVisibility();
+    this.heartbeat = setInterval(() => {
+      if (this.isOnline()) this.socket!.send(JSON.stringify({ type: "ping" }));
+    }, HEARTBEAT_MS);
+    return ready;
+  }
+
+  private connect(): void {
+    this.reconnectTimer = null;
+    const socket = new WebSocket(this.http.liveUrl(this.code, this.playerToken));
+    this.socket = socket;
+
+    socket.onmessage = (event) => this.receive(String(event.data));
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      if (this.status === "closed") return;
+      if (this.firstWelcome) {
+        // Never connected: tell the caller.
+        this.firstWelcome.reject(new TgbError("connection_failed", "could not connect to the room"));
+        this.firstWelcome = null;
+        this.finish("closed");
+        return;
+      }
+      this.setStatus("reconnecting");
+      this.failedReconnects += 1;
+      if (this.failedReconnects >= FAILED_RECONNECTS_BEFORE_CHECK) void this.checkStillAllowed();
+      this.scheduleReconnect();
+    };
+  }
+
+  /**
+   * Reconnecting failed several times in a row. If the server says that the
+   * room is gone or we were kicked, stop trying. If there is no network,
+   * keep trying.
+   */
+  private async checkStillAllowed(): Promise<void> {
+    try {
+      await this.http.request(`/v1/rooms/${encodeURIComponent(this.code)}/join`, {
+        method: "POST",
+        playerToken: this.playerToken,
+      });
+    } catch (error) {
+      if (!(error instanceof TgbError)) return;
+      if (error.code === "kicked") this.finish("kicked");
+      else if (["room_not_found", "unknown_player", "unknown_key"].includes(error.code)) this.finish("closed");
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || this.status === "closed") return;
+    this.reconnectTimer = setTimeout(() => this.connect(), this.reconnectDelay);
+    this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_MS);
+  }
+
+  /** Back on the tab: connect at once, without waiting for the timer. */
+  private watchVisibility(): void {
+    if (typeof document === "undefined") return;
+    this.onVisibility = () => {
+      if (document.visibilityState !== "visible" || this.status === "closed") return;
+      if (this.socket) {
+        // The socket may have died in the background: a ping checks it, and a dead one closes.
+        if (this.isOnline()) this.socket.send(JSON.stringify({ type: "ping" }));
+        return;
+      }
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectDelay = RECONNECT_FIRST_MS;
+      this.connect();
+    };
+    document.addEventListener("visibilitychange", this.onVisibility);
+  }
+
+  private isOnline(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN && this.status === "online";
+  }
+
+  private push(message: { type: string; [field: string]: unknown }): void {
+    const text = JSON.stringify(message);
+    if (this.isOnline()) {
+      this.socket!.send(text);
+      return;
+    }
+    const worthKeeping = message.type === "send" || message.type === "leave";
+    if (!worthKeeping || this.status === "closed") return;
+    if (this.queue.length >= MAX_QUEUED_MESSAGES) {
+      this.emit("error", new TgbError("queue_full", "offline message queue is full, message dropped"));
+      return;
+    }
+    this.queue.push({ text, at: Date.now() });
+  }
+
+  private receive(text: string): void {
+    let message: any;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      return;
+    }
+
+    switch (message.type) {
+      case "welcome":
+        return this.onWelcome(message.room);
+      case "state":
+        return this.onState(message.state, message.version);
+      case "state_patch":
+        return this.onStatePatch(message.patch, message.version);
+      case "players":
+        this.snapshot = { ...this.snapshot, players: message.players, host: message.host };
+        return this.emit("players", message.players);
+      case "host_changed":
+        this.snapshot = { ...this.snapshot, host: message.host };
+        return this.emit("host", message.host, message.reason);
+      case "message":
+        return this.emit("message", message.data, message.from);
+      case "error":
+        return this.emit("error", new TgbError(message.code, message.message));
+      case "bye":
+        return this.onBye(message.reason);
+    }
+  }
+
+  private onWelcome(room: RoomSnapshot): void {
+    const hostChanged = room.host !== this.snapshot.host;
+    this.snapshot = room;
+    this.reconnectDelay = RECONNECT_FIRST_MS;
+    this.failedReconnects = 0;
+    this.setStatus("online");
+
+    // The full state after a (re)connect: we may have missed something.
+    this.emit("state", room.state);
+    this.emit("players", room.players);
+    if (hostChanged) this.emit("host", room.host, "host_timed_out");
+
+    const freshSince = Date.now() - QUEUED_MESSAGE_TTL_MS;
+    for (const { text, at } of this.queue.splice(0)) {
+      if (at >= freshSince) this.socket?.send(text);
+    }
+
+    if (this.firstWelcome) {
+      this.firstWelcome.resolve();
+      this.firstWelcome = null;
+    }
+  }
+
+  private onState(state: Json, version: number): void {
+    this.snapshot = { ...this.snapshot, state, version };
+    this.emit("state", state);
+  }
+
+  private onStatePatch(patch: Json, version: number): void {
+    if (version !== this.snapshot.version + 1) {
+      // We missed a change: reconnect and get the whole state.
+      this.socket?.close();
+      return;
+    }
+    const state = applyMergePatch(this.snapshot.state, patch);
+    this.onState(state, version);
+  }
+
+  private onBye(reason: string): void {
+    if (reason === "server_stopping") return; // the server is restarting: the socket will close and we will reconnect
+    this.finish(reason as CloseReason);
+  }
+
+  private finish(reason: CloseReason): void {
+    if (this.status === "closed") return;
+    this.setStatus("closed");
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    if (this.onVisibility) document.removeEventListener("visibilitychange", this.onVisibility);
+    this.queue = [];
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close();
+    this.emit("closed", reason);
+  }
+
+  private setStatus(status: ConnectionStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.emit("connection", status);
+  }
+}
+
+export type { RoomSnapshot };

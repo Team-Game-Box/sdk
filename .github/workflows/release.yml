@@ -1,0 +1,30 @@
+# Publishes to npm when a version tag (v0.1.0) is pushed.
+# Uses npm trusted publishing: no npm token is stored anywhere. The npm package
+# must list this repository and this file (release.yml) as a trusted publisher.
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - name: The tag must match the version in package.json
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      # The tag is a detached commit, so the check for the current branch is off.
+      - run: pnpm publish --provenance --no-git-checks
