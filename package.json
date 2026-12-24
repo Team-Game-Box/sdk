@@ -1,6 +1,6 @@
 {
   "name": "@team-game-box/sdk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SDK for TGB (Team Game Box): rooms, players, shared state, storage and leaderboards for party games. Browser and Node.",
   "keywords": ["game", "multiplayer", "party-game", "realtime", "rooms", "websocket", "leaderboard"],
   "homepage": "https://tgb.kovalev.app/docs/sdk/",
