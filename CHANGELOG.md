@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased (0.1.0)
+## 0.1.0 (2026-12-25)
 
-First version in its own repository. Before that the SDK was developed inside the TGB platform.
+First version on npm, in its own repository. Before that the SDK was developed inside the TGB platform.
 
 - Players, rooms, shared state, messages, host changes, automatic reconnects.
 - Game storage and leaderboards.

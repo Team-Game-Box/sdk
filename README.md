@@ -6,15 +6,17 @@ The SDK hides the details: where the state lives, how the connection works, reco
 
 ## Install
 
-The package is not on npm yet. For now, load the SDK from TGB:
+```sh
+pnpm add @team-game-box/sdk
+```
+
+Without a build step, load it from TGB:
 
 ```html
 <script type="module">
   import { TGB } from "https://tgb.kovalev.app/sdk/tgb.js";
 </script>
 ```
-
-After the first release it will also be `pnpm add @team-game-box/sdk`, and the import will be `"@team-game-box/sdk"`, as in the examples below.
 
 The fastest way to start a game is the [template](https://github.com/Team-Game-Box/template): an example game, a dev server, and game registration in one command.
 
