@@ -16,7 +16,7 @@ The package is not on npm yet. For now, load the SDK from TGB:
 
 After the first release it will also be `pnpm add @team-game-box/sdk`, and the import will be `"@team-game-box/sdk"`, as in the examples below.
 
-The fastest way to start a game is the [template](https://github.com/Team-Game-Box/team-game-box-template): an example game, a dev server, and game registration in one command.
+The fastest way to start a game is the [template](https://github.com/Team-Game-Box/template): an example game, a dev server, and game registration in one command.
 
 ## Quick start
 
