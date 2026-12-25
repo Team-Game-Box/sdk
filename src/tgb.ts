@@ -12,6 +12,7 @@
 // The SDK hides the details: where the state lives, how the connection works,
 // reconnecting after the tab was in the background, and host changes.
 
+import { Presence } from "./presence.ts";
 import { Http, TgbError, type RoomIdentity } from "./http.ts";
 import { Room, SCREEN_ID, type RoomSnapshot, type Visibility } from "./room.ts";
 import { Rooms } from "./public-rooms.ts";
@@ -47,6 +48,12 @@ export interface ConnectOptions {
    * An error thrown by the callback does not affect the game.
    */
   onTraffic?: TrafficObserver;
+  /**
+   * Send the presence signal every 30 seconds while the player is in the game
+   * (`true` by default). It is how the platform counts the players' time, also
+   * for games without rooms. A hidden browser tab sends nothing.
+   */
+  presence?: boolean;
 }
 
 /** Key-value storage, like localStorage. */
@@ -130,8 +137,9 @@ export class TGB {
   private readonly maxMessageKb: number | undefined;
   private readonly local: KeyValueStorage;
   private me: StoredPlayer | null;
+  private readonly presence: Presence | null;
 
-  private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number) {
+  private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number, presence = true) {
     this.http = http;
     this.maxMessageKb = maxMessageKb;
     this.game = game;
@@ -140,6 +148,7 @@ export class TGB {
     this.leaderboards = new Leaderboards(http, () => this.requirePlayer().token);
     this.rooms = new Rooms(http);
     this.me = readJson<StoredPlayer>(local, this.storageKey("player"));
+    this.presence = presence ? new Presence(http) : null;
   }
 
   /** Connect to TGB: check the key and read the game settings. */
@@ -175,7 +184,7 @@ export class TGB {
           }
         : null,
     };
-    const tgb = new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb);
+    const tgb = new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb, options.presence !== false);
     // Someone watches: the game also gets objects that report its calls.
     return traffic.active ? observe(tgb, "tgb", traffic) : tgb;
   }
@@ -193,7 +202,10 @@ export class TGB {
     if (this.me) {
       try {
         const known = await this.http.request<PlayerInfo>("/v1/players/me", { playerToken: this.me.token });
-        if (known.name === name.trim() || !name.trim()) return known;
+        if (known.name === name.trim() || !name.trim()) {
+          this.presence?.start(this.me.token);
+          return known;
+        }
       } catch (error) {
         if (!(error instanceof TgbError) || error.code !== "unknown_player") throw error;
       }
@@ -209,6 +221,7 @@ export class TGB {
     });
     this.me = { ...created.player, token: created.token };
     writeJson(this.local, this.storageKey("player"), this.me);
+    this.presence?.start(created.token);
     return created.player;
   }
 
