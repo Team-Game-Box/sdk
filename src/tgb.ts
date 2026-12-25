@@ -18,6 +18,7 @@ import { GameStorage } from "./storage.ts";
 import { Leaderboards } from "./leaderboards.ts";
 import { Traffic, type TrafficObserver } from "./traffic.ts";
 import { Studio, studioSeat } from "./studio.ts";
+import { observe } from "./observe.ts";
 
 export { TgbError } from "./http.ts";
 export { Room } from "./room.ts";
@@ -143,13 +144,16 @@ export class TGB {
     // The studio shows the traffic of games whose owner allowed it, and only them.
     const inStudio = studio !== null && answer.game.features.studio === true;
     studio?.decide(inStudio);
+    if (studio && !inStudio) traffic.remove(studio.observe);
     const storage = options.storage ?? defaultStorage();
     const game: GameInfo = {
       id: answer.game.id,
       name: answer.game.name,
       roomMode: answer.game.features.rooms ?? null,
     };
-    return new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb);
+    const tgb = new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb);
+    // Someone watches: the game also gets objects that report its calls.
+    return traffic.active ? observe(tgb, "tgb", traffic) : tgb;
   }
 
   /** The current player, if there is one (for example, from last time). */

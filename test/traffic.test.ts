@@ -111,7 +111,7 @@ test("WebSocket: open, messages both ways, no key or token in the address", asyn
   room.send({ guess: "cat" });
   room.close();
 
-  const names = events.map((event) => `${event.direction}:${event.name}`);
+  const names = events.filter((event) => event.kind === "ws").map((event) => `${event.direction}:${event.name}`);
   assert.deepEqual(names.slice(0, 4), ["out:open", "in:welcome", "out:ping", "out:send"]);
   assert.deepEqual(events.find((event) => event.name === "send")?.data, { type: "send", to: "all", data: { guess: "cat" } });
   const text = JSON.stringify(events);
@@ -200,4 +200,92 @@ test("TGB.connect: outside a studio frame nothing is sent and storage is not pre
   const { posted, data } = await connectInFrame(true, "");
   assert.equal(posted.length, 0);
   assert.ok([...data.keys()].every((key) => !key.startsWith("studio")));
+});
+
+import { types } from "node:util";
+
+/** A fake server: the game, a player and a room. */
+function fakeServer() {
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    const method = init?.method ?? "GET";
+    const answers: Record<string, [number, unknown]> = {
+      "GET /v1/games/me": [200, { game: { id: "g_1", name: "Mafia", features: { rooms: "server" } } }],
+      "POST /v1/players": [201, { player: { id: "p_me", name: "Ann" }, token: TOKEN }],
+      "POST /v1/rooms": [201, snapshot],
+    };
+    const [status, body] = answers[`${method} ${path}`] ?? [404, { error: "nope" }];
+    return new Response(JSON.stringify(body), { status });
+  }) as typeof fetch;
+}
+
+class WelcomingSocket extends FakeSocket {
+  constructor() {
+    super();
+    queueMicrotask(() => {
+      this.readyState = FakeSocket.OPEN;
+      this.onopen?.();
+      this.onmessage?.({ data: JSON.stringify({ type: "welcome", you: "p_me", room: snapshot }) });
+    });
+  }
+}
+
+test("the game's calls and the SDK's events are reported, and the game still works", async () => {
+  fakeServer();
+  globalThis.WebSocket = WelcomingSocket as unknown as typeof WebSocket;
+  const events: TrafficEvent[] = [];
+  const storage = new Map<string, string>();
+  const tgb = await TGB.connect({
+    key: KEY,
+    url: "http://tgb.test",
+    onTraffic: (event) => events.push(event),
+    storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) },
+  });
+  await tgb.player("Ann");
+  const room = await tgb.createRoom({ maxPlayers: 4 });
+  room.updateState({ round: 1 });
+  assert.equal(room.isHost, true);
+  assert.equal(room.code, "KQZT");
+  room.close();
+
+  const calls = events.filter((event) => event.kind === "call").map((event) => `${event.direction}:${event.path}`);
+  assert.deepEqual(calls.slice(0, 4), ["out:tgb.player", "in:tgb.player", "out:tgb.createRoom", "in:tgb.createRoom"]);
+  const created = events.find((event) => event.path === "tgb.createRoom" && event.direction === "out");
+  assert.deepEqual(created?.request, [{ maxPlayers: 4 }]);
+  assert.deepEqual(events.find((event) => event.path === "tgb.createRoom" && event.direction === "in")?.response, { Room: "KQZT" });
+  assert.ok(events.some((event) => event.path === "room.updateState" && event.direction === "out"), "calls on the room are reported");
+  assert.ok(events.some((event) => event.kind === "event" && event.name === "state"), "events are reported");
+  // inner calls of the SDK are not the game's calls
+  assert.ok(!events.some((event) => event.path === "room.push" || event.path === "tgb.requirePlayer"));
+  assert.ok(!JSON.stringify(events).includes(TOKEN));
+});
+
+test("nobody watches: the game gets plain objects, nothing is wrapped", async () => {
+  fakeServer();
+  const tgb = await TGB.connect({ key: KEY, url: "http://tgb.test" });
+  assert.equal(types.isProxy(tgb), false);
+  assert.equal(types.isProxy(tgb.storage), false);
+});
+
+test("a studio game that was not allowed is not wrapped either", async () => {
+  const { posted } = await connectInFrame(false, "?tgb_studio=1");
+  assert.equal(posted.length, 0);
+  const tgb = await TGB.connect({ key: KEY, url: "https://tgb.example" });
+  assert.equal(types.isProxy(tgb), false);
+});
+
+import { safeValue } from "../src/traffic.ts";
+
+test("safeValue: functions, cycles and class instances do not break anything", () => {
+  const loop: any = { name: "loop" };
+  loop.self = loop;
+  class Thing {
+    secret = 1;
+  }
+  const shown = safeValue([() => 1, loop, new Thing(), new Error("boom"), 3n]) as any[];
+  assert.equal(shown[0], "ƒ");
+  assert.equal(shown[1].self, "[circular]");
+  assert.equal(shown[2], "[Thing]");
+  assert.deepEqual(shown[3], { error: "Error", message: "boom" });
+  assert.equal(shown[4], "3");
 });

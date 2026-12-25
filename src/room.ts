@@ -5,6 +5,7 @@
 // changes and reports events.
 
 import { Emitter } from "./events.ts";
+import { safeValue } from "./traffic.ts";
 import type { Http, RoomIdentity } from "./http.ts";
 import { TgbError } from "./http.ts";
 import { currentPage, joinLink } from "./join-link.ts";
@@ -136,6 +137,16 @@ export class Room extends Emitter<RoomEvents> {
     this.code = snapshot.code;
     this.me = me;
     this.snapshot = snapshot;
+  }
+
+  /** Tell the game, and observers (see traffic.ts) what the game was told. */
+  protected override emit<E extends keyof RoomEvents>(event: E, ...args: RoomEvents[E]): void {
+    const traffic = this.http.traffic;
+    if (traffic.active) {
+      const path = `room.${String(event)}`;
+      traffic.emit({ kind: "event", direction: "in", method: "EVENT", path, name: String(event), data: safeValue(args) });
+    }
+    super.emit(event, ...args);
   }
 
   // ---------- what is in the room now ----------
