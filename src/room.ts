@@ -115,10 +115,10 @@ const RECONNECT_MAX_MS = 10_000;
 const MAX_QUEUED_MESSAGES = 200;
 /** A message that waited for the connection longer than this is outdated and is not sent. */
 const QUEUED_MESSAGE_TTL_MS = 10_000;
-/** While the page is alive, ping this often: it shows the server that we are not frozen. */
-const HEARTBEAT_MS = 15_000;
-/** No answer to a ping for this long: the connection is dead even if the socket looks open. */
-const ANSWER_TIMEOUT_MS = 30_000;
+/** While the page is alive, ping this often: it shows the server that we are not frozen, and lets us notice a dead connection soon. */
+const HEARTBEAT_MS = 5_000;
+/** No answer to a ping for this long: the connection is dead even if the socket looks open. A lost connection shows within about 10 s. */
+const ANSWER_TIMEOUT_MS = 10_000;
 /** The same when the player comes back to the tab: they are waiting, so check faster. */
 const ANSWER_TIMEOUT_ON_RETURN_MS = 5_000;
 /** After this many failed reconnects in a row, ask the server whether we may still join. */
@@ -151,6 +151,8 @@ export class Room extends Emitter<RoomEvents> {
   /** Since when the server owes us an answer: to a ping or to a connection attempt. */
   private waitingSince: number | null = null;
   private onVisibility: (() => void) | null = null;
+  /** The browser says the network is gone or back: react at once instead of waiting for the ping. */
+  private onNetwork: ((event: Event) => void) | null = null;
   private firstWelcome: { resolve: () => void; reject: (error: TgbError) => void } | null = null;
 
   /** @internal Rooms are created by `TGB`: `createRoom`, `joinRoom`, `createScreenRoom`. */
@@ -323,6 +325,7 @@ export class Room extends Emitter<RoomEvents> {
     });
     this.connect();
     this.watchVisibility();
+    this.watchNetwork();
     this.heartbeat = setInterval(() => {
       if (this.waitingSince !== null && Date.now() - this.waitingSince >= ANSWER_TIMEOUT_MS) this.dropConnection();
       else this.ping();
@@ -430,6 +433,28 @@ export class Room extends Emitter<RoomEvents> {
       this.connect();
     };
     document.addEventListener("visibilitychange", this.onVisibility);
+  }
+
+  /**
+   * `offline`: the device lost the network, so the socket is dead even if it looks open; show
+   * "reconnecting" now. `online`: the network is back, connect now instead of waiting for the timer.
+   */
+  private watchNetwork(): void {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    this.onNetwork = (event) => {
+      if (this.status === "closed") return;
+      if (event.type === "offline") {
+        if (this.socket) this.dropConnection();
+        return;
+      }
+      if (this.isOnline()) return;
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.reconnectDelay = RECONNECT_FIRST_MS;
+      if (!this.socket) this.connect();
+    };
+    window.addEventListener("offline", this.onNetwork);
+    window.addEventListener("online", this.onNetwork);
   }
 
   private isOnline(): boolean {
@@ -580,6 +605,10 @@ export class Room extends Emitter<RoomEvents> {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.heartbeat) clearInterval(this.heartbeat);
     if (this.onVisibility) document.removeEventListener("visibilitychange", this.onVisibility);
+    if (this.onNetwork) {
+      window.removeEventListener("offline", this.onNetwork);
+      window.removeEventListener("online", this.onNetwork);
+    }
     this.queue = [];
     const socket = this.socket;
     this.socket = null;

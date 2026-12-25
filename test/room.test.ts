@@ -116,10 +116,10 @@ test("messages from event handlers do not get ahead of the waiting ones", () => 
 
 test("no answer to pings: reconnects without waiting for the socket to close", () => {
   const dead = FakeSocket.last;
-  mock.timers.tick(15_000);
-  assert.equal(room.connection, "online");
-  mock.timers.tick(15_000);
-  assert.equal(room.connection, "reconnecting");
+  mock.timers.tick(5_000);
+  assert.equal(room.connection, "online", "a short silence is not enough");
+  mock.timers.tick(5_000);
+  assert.equal(room.connection, "reconnecting", "noticed within 10 seconds");
   mock.timers.tick(500);
   assert.notEqual(FakeSocket.last, dead);
   FakeSocket.last.welcome();
@@ -132,8 +132,8 @@ test("no answer to pings: reconnects without waiting for the socket to close", (
 });
 
 test("while the server answers, the connection stays", () => {
-  for (let i = 0; i < 20; i++) {
-    mock.timers.tick(15_000);
+  for (let i = 0; i < 60; i++) {
+    mock.timers.tick(5_000);
     FakeSocket.last.deliver({ type: "pong" });
   }
   assert.equal(room.connection, "online");
@@ -147,4 +147,25 @@ test("a message over the limit is not sent, the size is in bytes", () => {
   assert.deepEqual(FakeSocket.last.messages, []);
   room.send("x".repeat(600));
   assert.equal(FakeSocket.last.messages.length, 1);
+});
+
+test("the browser goes offline and back: reconnecting at once, then connecting at once", async () => {
+  const page = new EventTarget();
+  (globalThis as { window?: unknown }).window = page;
+  try {
+    const watched = new Room(new Http("http://tgb.test", "tgb_pk_test"), { playerToken: "token" }, "p_me", snapshot, 1);
+    const opened = watched.open();
+    FakeSocket.last.welcome();
+    await opened;
+    const before = FakeSocket.all.length;
+    page.dispatchEvent(new Event("offline"));
+    assert.equal(watched.connection, "reconnecting", "no waiting for the ping");
+    page.dispatchEvent(new Event("online"));
+    assert.equal(FakeSocket.all.length, before + 1, "a new socket right away, not after the timer");
+    FakeSocket.last.welcome();
+    assert.equal(watched.connection, "online");
+    watched.leave();
+  } finally {
+    delete (globalThis as { window?: unknown }).window;
+  }
 });

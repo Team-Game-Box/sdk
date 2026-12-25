@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A lost connection is noticed sooner: the SDK pings every 5 seconds and reconnects if the server has not answered for 10 seconds (was 15 and 30). When the browser reports that the network is gone (`offline`), the room shows `reconnecting` at once; when it is back (`online`), the SDK connects at once instead of waiting for the next attempt.
+
 ## 0.3.0 (2026-12-25)
 
 - Presence: the SDK sends a signal (`POST /v1/presence`) every 30 seconds while the player is in the game, so the platform counts the players' time, also for games without rooms. It starts with `tgb.player(name)` and works without rooms. A hidden browser tab sends nothing, a Node process is not kept alive by it. `TGB.connect({ presence: false })` turns it off.
