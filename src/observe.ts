@@ -7,6 +7,7 @@
 // SDK's own inner calls are not reported, and it changes nothing.
 
 import { Room } from "./room.ts";
+import { ExplorePublic, Rooms } from "./public-rooms.ts";
 import { Collection, GameStorage } from "./storage.ts";
 import { Leaderboard, Leaderboards } from "./leaderboards.ts";
 import { Traffic, safeValue } from "./traffic.ts";
@@ -19,6 +20,8 @@ const proxies = new WeakMap<object, object>();
 /** The objects the SDK gives to the game, with the name used in the log. */
 function labelOf(value: unknown): string | null {
   if (value instanceof Room) return "room";
+  if (value instanceof Rooms) return "rooms";
+  if (value instanceof ExplorePublic) return "explore";
   if (value instanceof GameStorage) return "storage";
   if (value instanceof Collection) return "collection";
   if (value instanceof Leaderboards) return "leaderboards";
