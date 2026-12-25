@@ -20,6 +20,8 @@ export interface RequestOptions {
   body?: unknown;
   playerToken?: string;
   screenToken?: string;
+  /** Let the request finish even if the page is closed (for a last request on leaving). */
+  keepalive?: boolean;
 }
 
 /** Who connects to a room: a player or the room's screen. The token proves it. */
@@ -68,6 +70,7 @@ export class Http {
         method,
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        keepalive: options.keepalive,
       });
     } catch {
       report(0);

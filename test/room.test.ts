@@ -168,4 +168,20 @@ test("the browser goes offline and back: reconnecting at once, then connecting a
   } finally {
     delete (globalThis as { window?: unknown }).window;
   }
+
+test("end() sends its request with keepalive, so it survives the page closing", async () => {
+  const realFetch = globalThis.fetch;
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  try {
+    await room.end();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://tgb.test/v1/rooms/KQZT/end");
+  assert.equal(calls[0].init.keepalive, true);
 });

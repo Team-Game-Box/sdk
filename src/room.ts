@@ -285,10 +285,13 @@ export class Room extends Emitter<RoomEvents> {
     this.push({ type: "set_room", visibility: change.visibility, name: change.name, in_progress: change.inProgress });
   }
 
-  /** End the game: close the room for everyone. Host or screen only. */
+  /**
+   * End the game: close the room for everyone. Host or screen only.
+   * The request survives the page being closed, so it can be called from `pagehide`.
+   */
   async end(): Promise<void> {
     if (this.status === "closed") return;
-    await this.http.request(this.path("/end"), { method: "POST", ...this.identity });
+    await this.http.request(this.path("/end"), { method: "POST", keepalive: true, ...this.identity });
     this.finish("room_ended");
   }
 
