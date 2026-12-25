@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-25)
 
 - A lost connection is noticed sooner: the SDK pings every 5 seconds and reconnects if the server has not answered for 10 seconds (was 15 and 30). When the browser reports that the network is gone (`offline`), the room shows `reconnecting` at once; when it is back (`online`), the SDK connects at once instead of waiting for the next attempt.
 - `room.end()` sends its request with `keepalive`, so a game can close its room from `pagehide` when the page is closed.
