@@ -16,6 +16,8 @@ import { Http, TgbError, type RoomIdentity } from "./http.ts";
 import { Room, SCREEN_ID, type RoomSnapshot } from "./room.ts";
 import { GameStorage } from "./storage.ts";
 import { Leaderboards } from "./leaderboards.ts";
+import { Traffic, type TrafficObserver } from "./traffic.ts";
+import { Studio, studioSeat } from "./studio.ts";
 
 export { TgbError } from "./http.ts";
 export { Room } from "./room.ts";
@@ -23,6 +25,7 @@ export type { ConnectionStatus, CloseReason, HostChangeReason, Recipient, RoomEv
 export { roomCodeFromLink } from "./join-link.ts";
 export { GameStorage, Collection, type StoredDocument, type FindQuery, type FieldCondition } from "./storage.ts";
 export { Leaderboards, Leaderboard, type LeaderboardEntry, type SubmitResult, type TopOptions } from "./leaderboards.ts";
+export type { TrafficEvent, TrafficObserver } from "./traffic.ts";
 export { applyMergePatch, createMergePatch, type Json } from "./merge-patch.ts";
 
 export const DEFAULT_URL = "https://tgb.kovalev.app";
@@ -34,6 +37,13 @@ export interface ConnectOptions {
   url?: string;
   /** Where to remember the player between runs. localStorage by default, memory in Node. */
   storage?: KeyValueStorage;
+  /**
+   * Watch the exchange with the server: every HTTP request and every WebSocket
+   * message, with the time, the status and the data. The game key and the
+   * tokens are always hidden. Without it the SDK does not build the events.
+   * An error thrown by the callback does not affect the game.
+   */
+  onTraffic?: TrafficObserver;
 }
 
 /** Key-value storage, like localStorage. */
@@ -55,7 +65,7 @@ interface GameAnswer {
   game: {
     id: string;
     name: string;
-    features: { rooms?: "server" | "p2p" };
+    features: { rooms?: "server" | "p2p"; studio?: boolean };
     /** `max_message_kb` is missing if the server is older than the SDK. */
     limits?: { max_message_kb?: number };
   };
@@ -115,14 +125,31 @@ export class TGB {
 
   /** Connect to TGB: check the key and read the game settings. */
   static async connect(options: ConnectOptions): Promise<TGB> {
-    const http = new Http(options.url ?? DEFAULT_URL, options.key);
-    const answer = await http.request<GameAnswer>("/v1/games/me");
+    const url = options.url ?? DEFAULT_URL;
+    const traffic = new Traffic();
+    if (options.onTraffic) traffic.add(options.onTraffic);
+    const seat = studioSeat();
+    const studio = seat === null ? null : new Studio(seat, url);
+    if (studio) traffic.add(studio.observe);
+
+    const http = new Http(url, options.key, traffic);
+    let answer: GameAnswer;
+    try {
+      answer = await http.request<GameAnswer>("/v1/games/me");
+    } catch (error) {
+      studio?.decide(false);
+      throw error;
+    }
+    // The studio shows the traffic of games whose owner allowed it, and only them.
+    const inStudio = studio !== null && answer.game.features.studio === true;
+    studio?.decide(inStudio);
+    const storage = options.storage ?? defaultStorage();
     const game: GameInfo = {
       id: answer.game.id,
       name: answer.game.name,
       roomMode: answer.game.features.rooms ?? null,
     };
-    return new TGB(http, game, options.storage ?? defaultStorage(), answer.game.limits?.max_message_kb);
+    return new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb);
   }
 
   /** The current player, if there is one (for example, from last time). */

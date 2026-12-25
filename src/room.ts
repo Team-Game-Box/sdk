@@ -274,6 +274,7 @@ export class Room extends Emitter<RoomEvents> {
     const socket = new WebSocket(this.http.liveUrl(this.code, this.identity));
     this.socket = socket;
     this.waitingSince = Date.now();
+    this.watch("open");
 
     socket.onopen = () => {
       if (this.socket === socket) this.waitingSince = null;
@@ -284,7 +285,10 @@ export class Room extends Emitter<RoomEvents> {
       this.receive(String(event.data));
     };
     socket.onclose = () => {
-      if (this.socket === socket) this.connectionLost();
+      if (this.socket === socket) {
+        this.watch("close");
+        this.connectionLost();
+      }
     };
   }
 
@@ -309,7 +313,7 @@ export class Room extends Emitter<RoomEvents> {
   private ping(): void {
     if (!this.isOnline()) return;
     this.waitingSince ??= Date.now();
-    this.socket!.send(JSON.stringify({ type: "ping" }));
+    this.transmit(JSON.stringify({ type: "ping" }));
   }
 
   /**
@@ -387,7 +391,7 @@ export class Room extends Emitter<RoomEvents> {
     }
 
     if (this.isOnline()) {
-      this.socket!.send(text);
+      this.transmit(text);
       return;
     }
     if (this.status === "closed") return;
@@ -398,7 +402,34 @@ export class Room extends Emitter<RoomEvents> {
     this.queue.push({ text, at: Date.now() });
   }
 
+  /** The only place where we send to the socket: observers see everything that leaves. */
+  private transmit(text: string): void {
+    const socket = this.socket;
+    if (!socket) return;
+    socket.send(text);
+    this.watch("out", text);
+  }
+
+  /** Tell observers (see traffic.ts): the socket was opened or closed, or a message went out or came in. */
+  private watch(what: "open" | "close" | "out" | "in", text?: string): void {
+    const traffic = this.http.traffic;
+    if (!traffic.active) return;
+    const path = this.http.liveDisplayPath(this.code, this.identity);
+    if (text === undefined) {
+      traffic.emit({ kind: "ws", direction: what === "open" ? "out" : "in", method: "WS", path, name: what });
+      return;
+    }
+    let message: any = text;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      // not JSON: show the text
+    }
+    traffic.emit({ kind: "ws", direction: what === "in" ? "in" : "out", method: "WS", path, name: message?.type, data: message });
+  }
+
   private receive(text: string): void {
+    this.watch("in", text);
     let message: any;
     try {
       message = JSON.parse(text);
@@ -442,7 +473,7 @@ export class Room extends Emitter<RoomEvents> {
     // First what was waiting, then the events: whatever their handlers send must come later.
     const freshSince = Date.now() - QUEUED_MESSAGE_TTL_MS;
     for (const { text, at } of this.queue.splice(0)) {
-      if (at >= freshSince) this.socket?.send(text);
+      if (at >= freshSince) this.transmit(text);
     }
     this.ping(); // from now on the server expects pings: it will notice if the page freezes
 

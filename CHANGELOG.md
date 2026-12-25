@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `TGB.connect({ onTraffic })`: watch every HTTP request and WebSocket message the SDK exchanges with the server (time, direction, method, path, status, duration, data). The game key and the tokens are always hidden. Without `onTraffic` nothing changes and nothing extra is built. An error in the callback does not affect the game.
+- Studio support: a game whose owner turned on `features.studio` can be opened in the TGB studio (`/studio/`). Inside the studio's frame (`?tgb_studio=<seat>`) the SDK sends its traffic to the studio page and keeps each seat's player in its own storage. Games without the permission send nothing.
+
 ## 0.2.0 (2026-12-25)
 
 - Shared screen: a TV or a laptop runs the room without being a player. `tgb.createScreenRoom()`, `tgb.resumeScreenRoom()`, `room.screen`, `room.isScreen` and the `screen` event. The host role never moves from the screen to a phone.

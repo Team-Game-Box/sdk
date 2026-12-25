@@ -1,5 +1,7 @@
 // Requests to the TGB HTTP API, and errors.
 
+import { HIDDEN, Traffic } from "./traffic.ts";
+
 /** A TGB error. `code` is stable (for example, "room_full"), `message` is for people. */
 export class TgbError extends Error {
   readonly code: string;
@@ -25,11 +27,14 @@ export type RoomIdentity = { playerToken: string } | { screenToken: string };
 
 export class Http {
   readonly baseUrl: string;
+  /** Who watches the exchange with the server (see traffic.ts). */
+  readonly traffic: Traffic;
   private readonly key: string;
 
-  constructor(baseUrl: string, key: string) {
+  constructor(baseUrl: string, key: string, traffic = new Traffic()) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.key = key;
+    this.traffic = traffic;
   }
 
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -38,19 +43,43 @@ export class Http {
     if (options.playerToken) headers["x-player-token"] = options.playerToken;
     if (options.screenToken) headers["x-screen-token"] = options.screenToken;
 
+    const method = options.method ?? "GET";
+    const startedAt = Date.now();
+    const report = (status: number, response?: unknown) => {
+      if (!this.traffic.active) return;
+      const shown: Record<string, string> = { ...headers, authorization: `Bearer ${HIDDEN}` };
+      for (const name of ["x-player-token", "x-screen-token"]) if (name in shown) shown[name] = HIDDEN;
+      this.traffic.emit({
+        kind: "http",
+        direction: "out",
+        method,
+        path,
+        status,
+        durationMs: Date.now() - startedAt,
+        headers: shown,
+        request: options.body,
+        response,
+      });
+    };
+
     let response: Response;
     try {
       response = await fetch(this.baseUrl + path, {
-        method: options.method ?? "GET",
+        method,
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       });
     } catch {
+      report(0);
       throw new TgbError("network", "cannot reach the TGB server");
     }
 
-    if (response.status === 204) return undefined as T;
+    if (response.status === 204) {
+      report(204);
+      return undefined as T;
+    }
     const body = await response.json().catch(() => null);
+    report(response.status, body);
     if (!response.ok) {
       throw new TgbError(body?.error ?? "http_error", body?.message ?? `HTTP error ${response.status}`, response.status);
     }
@@ -63,6 +92,16 @@ export class Http {
     const query = new URLSearchParams({ key: this.key });
     if ("screenToken" in identity) query.set("screen", identity.screenToken);
     else query.set("player", identity.playerToken);
-    return `${base}/v1/rooms/${encodeURIComponent(code)}/live?${query}`;
+    return `${base}${this.livePath(code)}?${query}`;
+  }
+
+  /** The same address for observers: no host, the key and the token hidden. */
+  liveDisplayPath(code: string, identity: RoomIdentity): string {
+    const who = "screenToken" in identity ? "screen" : "player";
+    return `${this.livePath(code)}?key=${HIDDEN}&${who}=${HIDDEN}`;
+  }
+
+  private livePath(code: string): string {
+    return `/v1/rooms/${encodeURIComponent(code)}/live`;
   }
 }
