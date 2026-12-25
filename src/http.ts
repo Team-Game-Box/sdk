@@ -101,6 +101,16 @@ export class Http {
     return `${this.livePath(code)}?key=${HIDDEN}&${who}=${HIDDEN}`;
   }
 
+  /** The WebSocket of the public room list. */
+  publicRoomsUrl(): string {
+    const base = this.baseUrl.replace(/^http/, "ws");
+    return `${base}/v1/public-rooms/live?${new URLSearchParams({ key: this.key })}`;
+  }
+
+  publicRoomsDisplayPath(): string {
+    return `/v1/public-rooms/live?key=${HIDDEN}`;
+  }
+
   private livePath(code: string): string {
     return `/v1/rooms/${encodeURIComponent(code)}/live`;
   }

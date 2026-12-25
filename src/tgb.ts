@@ -13,7 +13,8 @@
 // reconnecting after the tab was in the background, and host changes.
 
 import { Http, TgbError, type RoomIdentity } from "./http.ts";
-import { Room, SCREEN_ID, type RoomSnapshot } from "./room.ts";
+import { Room, SCREEN_ID, type RoomSnapshot, type Visibility } from "./room.ts";
+import { Rooms } from "./public-rooms.ts";
 import { GameStorage } from "./storage.ts";
 import { Leaderboards } from "./leaderboards.ts";
 import { Traffic, type TrafficObserver } from "./traffic.ts";
@@ -22,7 +23,8 @@ import { observe } from "./observe.ts";
 
 export { TgbError } from "./http.ts";
 export { Room } from "./room.ts";
-export type { ConnectionStatus, CloseReason, HostChangeReason, Recipient, RoomEvents, RoomPlayer, RoomScreen, RoomSettings } from "./room.ts";
+export type { ConnectionStatus, CloseReason, HostChangeReason, Recipient, RoomEvents, RoomInfo, RoomPlayer, RoomScreen, RoomSettings, RoomUpdate, Visibility } from "./room.ts";
+export { Rooms, ExplorePublic, type PublicRoom, type ExploreEvents } from "./public-rooms.ts";
 export { roomCodeFromLink } from "./join-link.ts";
 export { GameStorage, Collection, type StoredDocument, type FindQuery, type FieldCondition } from "./storage.ts";
 export { Leaderboards, Leaderboard, type LeaderboardEntry, type SubmitResult, type TopOptions } from "./leaderboards.ts";
@@ -59,6 +61,8 @@ export interface GameInfo {
   name: string;
   /** Whether the game has rooms, and in which mode. The SDK takes care of it. */
   roomMode: "server" | "p2p" | null;
+  /** Public rooms settings, or `null` if the game does not use public rooms. */
+  publicRooms: { joinInProgress: boolean; roomNames: boolean } | null;
 }
 
 /** The part of `GET /v1/games/me` that the SDK needs. */
@@ -66,7 +70,11 @@ interface GameAnswer {
   game: {
     id: string;
     name: string;
-    features: { rooms?: "server" | "p2p"; studio?: boolean };
+    features: {
+      rooms?: "server" | "p2p";
+      studio?: boolean;
+      public_rooms?: { join_in_progress?: boolean; room_names?: boolean } | null;
+    };
     /** `max_message_kb` is missing if the server is older than the SDK. */
     limits?: { max_message_kb?: number };
   };
@@ -84,6 +92,10 @@ export interface CreateRoomOptions {
   hostTimeoutSeconds?: number;
   /** Initial state. */
   state?: unknown;
+  /** `"private"` by default: joined by the code only. `"public"`: listed in `tgb.rooms.explorePublic()` (needs `features.public_rooms`). */
+  visibility?: Visibility;
+  /** The name shown in the list of public rooms, if the game uses names. */
+  name?: string;
 }
 
 export interface CreateScreenRoomOptions {
@@ -91,6 +103,9 @@ export interface CreateScreenRoomOptions {
   maxPlayers?: number;
   /** Initial state. */
   state?: unknown;
+  /** As in `createRoom`: a screen can open its room to the public list. */
+  visibility?: Visibility;
+  name?: string;
 }
 
 /** The screen's room, remembered in this browser. The token proves that we are its screen. */
@@ -109,6 +124,8 @@ export class TGB {
   readonly storage: GameStorage;
   /** Leaderboards (from `features.leaderboards`). */
   readonly leaderboards: Leaderboards;
+  /** Public rooms: `tgb.rooms.explorePublic()` follows the list of open rooms. */
+  readonly rooms: Rooms;
   private readonly http: Http;
   private readonly maxMessageKb: number | undefined;
   private readonly local: KeyValueStorage;
@@ -121,6 +138,7 @@ export class TGB {
     this.local = local;
     this.storage = new GameStorage(http);
     this.leaderboards = new Leaderboards(http, () => this.requirePlayer().token);
+    this.rooms = new Rooms(http);
     this.me = readJson<StoredPlayer>(local, this.storageKey("player"));
   }
 
@@ -150,6 +168,12 @@ export class TGB {
       id: answer.game.id,
       name: answer.game.name,
       roomMode: answer.game.features.rooms ?? null,
+      publicRooms: answer.game.features.public_rooms
+        ? {
+            joinInProgress: answer.game.features.public_rooms.join_in_progress ?? true,
+            roomNames: answer.game.features.public_rooms.room_names ?? false,
+          }
+        : null,
     };
     const tgb = new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb);
     // Someone watches: the game also gets objects that report its calls.
@@ -199,6 +223,8 @@ export class TGB {
         max_players: options.maxPlayers,
         host_timeout_seconds: options.hostTimeoutSeconds,
         state: options.state,
+        visibility: options.visibility,
+        name: options.name,
       },
     });
     return this.enterAsPlayer(snapshot);
@@ -214,7 +240,10 @@ export class TGB {
     this.requireSupportedRooms();
     const { screen_token: token, ...snapshot } = await this.http.request<RoomSnapshot & { screen_token: string }>(
       "/v1/rooms",
-      { method: "POST", body: { screen: true, max_players: options.maxPlayers, state: options.state } },
+      {
+        method: "POST",
+        body: { screen: true, max_players: options.maxPlayers, state: options.state, visibility: options.visibility, name: options.name },
+      },
     );
     const saved: StoredScreenRoom = { code: snapshot.code, token };
     writeJson(this.local, this.storageKey("screen"), saved);

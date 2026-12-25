@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Public rooms: `tgb.createRoom({ visibility: "public", name })`, `room.update({ visibility, name, inProgress })`, `room.visibility`, `room.name`, `room.inProgress` and the `info` event. `tgb.rooms.explorePublic()` follows the live list of the game's open rooms (`rooms`, `added`, `updated`, `removed` events, reconnects by itself); `tgb.rooms.listPublic()` gives it once. `tgb.game.publicRooms` shows the game's settings. Room names are checked by the server (`room_name_not_allowed`). Needs a server with `features.public_rooms` and the `rooms:list` scope.
 - `TGB.connect({ onTraffic })`: watch the exchange on two levels. The network: every HTTP request and WebSocket message (time, direction, method, path, status, duration, data). The game and the SDK: every method the game calls on `tgb`, `room`, storage and leaderboards (`kind: "call"`, with arguments and what an async call returned) and every event the SDK gives the game (`kind: "event"`). The game key and the tokens are always hidden. Without `onTraffic` nothing changes and nothing extra is built. An error in the callback does not affect the game.
 - Studio support: a game whose owner turned on `features.studio` can be opened in the TGB studio (`/studio/`). Inside the studio's frame (`?tgb_studio=<seat>`) the SDK sends its traffic to the studio page and keeps each seat's player in its own storage. Games without the permission send nothing.
 

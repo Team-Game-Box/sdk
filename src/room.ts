@@ -45,6 +45,25 @@ export interface RoomSettings {
   host_timeout_seconds: number;
 }
 
+/** Private rooms are joined by their code only; public rooms are also listed (see public-rooms.ts). */
+export type Visibility = "private" | "public";
+
+/** What the host can change in the room, see `room.update()`. */
+export interface RoomUpdate {
+  visibility?: Visibility;
+  /** The name shown in the list of public rooms (if the game uses names). An empty string removes it. */
+  name?: string;
+  /** The match started (`true`) or ended and the room is a lobby again. The game decides when. */
+  inProgress?: boolean;
+}
+
+/** How the room is shown in the list of public rooms. */
+export interface RoomInfo {
+  visibility: Visibility;
+  name: string | null;
+  inProgress: boolean;
+}
+
 export type RoomEvents = {
   /** The room state changed. Always the whole state: the SDK applies patches itself. */
   state: [state: Json];
@@ -52,6 +71,8 @@ export type RoomEvents = {
   players: [players: RoomPlayer[]];
   /** The host changed. */
   host: [hostId: string | null, reason: HostChangeReason];
+  /** The room's visibility, name or "match is on" flag changed. */
+  info: [info: RoomInfo];
   /** The room's screen went offline (the game waits) or came back. */
   screen: [online: boolean];
   /** A message. `from` is a player id, "screen" or "server" (the game server). */
@@ -80,6 +101,10 @@ interface RoomSnapshot {
   state: Json;
   version: number;
   settings: RoomSettings;
+  /** The three are missing if the server is older than the SDK. */
+  visibility?: Visibility;
+  name?: string | null;
+  in_progress?: boolean;
 }
 
 /** The screen's id: `room.host` and `from` in messages. Player ids look like `p_...`. */
@@ -195,6 +220,21 @@ export class Room extends Emitter<RoomEvents> {
     return this.snapshot.settings;
   }
 
+  /** Private (by default) or public: a public room is in the list of open rooms. */
+  get visibility(): Visibility {
+    return this.snapshot.visibility ?? "private";
+  }
+
+  /** The name shown in the list of public rooms, or `null`. */
+  get name(): string | null {
+    return this.snapshot.name ?? null;
+  }
+
+  /** Whether the match is on (set by the host with `room.update({ inProgress: true })`). */
+  get inProgress(): boolean {
+    return this.snapshot.in_progress ?? false;
+  }
+
   get connection(): ConnectionStatus {
     return this.status;
   }
@@ -231,6 +271,16 @@ export class Room extends Emitter<RoomEvents> {
   /** Remove a player for good. Host only. */
   kick(playerId: string): void {
     this.push({ type: "kick", player: playerId });
+  }
+
+  /**
+   * Change how the room is shown to others: make it public or private, give it
+   * a name, tell that the match started. Host or screen only. The server checks
+   * the name: an unsuitable one is refused with the `room_name_not_allowed`
+   * error event; the room stays as it was.
+   */
+  update(change: RoomUpdate): void {
+    this.push({ type: "set_room", visibility: change.visibility, name: change.name, in_progress: change.inProgress });
   }
 
   /** End the game: close the room for everyone. Host or screen only. */
@@ -458,6 +508,9 @@ export class Room extends Emitter<RoomEvents> {
       case "players":
         this.snapshot = { ...this.snapshot, players: message.players, host: message.host };
         return this.emit("players", message.players);
+      case "room_info":
+        this.snapshot = { ...this.snapshot, visibility: message.visibility, name: message.name, in_progress: message.in_progress };
+        return this.emit("info", { visibility: message.visibility, name: message.name, inProgress: message.in_progress });
       case "screen":
         this.snapshot = { ...this.snapshot, screen: { online: message.online } };
         return this.emit("screen", message.online);
