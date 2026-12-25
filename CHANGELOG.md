@@ -5,6 +5,10 @@
 - Shared screen: a TV or a laptop runs the room without being a player. `tgb.createScreenRoom()`, `tgb.resumeScreenRoom()`, `room.screen`, `room.isScreen` and the `screen` event. The host role never moves from the screen to a phone.
 - `room.end()`: the host or the screen closes the room for everyone.
 - `room.joinLink()` and `roomCodeFromLink()`: join by a link with the room code, for QR codes.
+- `setState`, `updateState`, `transferHost` and `kick` without a connection now emit an `error` event with the code `not_connected`. Before, they were silently ignored.
+- A message over the server's limit is not sent and emits `message_too_large`. Before, the server closed the connection.
+- A dead connection is noticed: if the server does not answer a ping for 30 seconds (5 seconds after returning to the tab), the SDK reconnects.
+- After a reconnect, messages sent from event handlers no longer get ahead of the messages that were waiting.
 - New `closed` reasons: `room_ended` and `screen_timed_out`.
 
 ## 0.1.1 (2026-12-25)

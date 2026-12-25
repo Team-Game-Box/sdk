@@ -58,7 +58,11 @@ export type RoomEvents = {
   connection: [status: ConnectionStatus];
   /** The room was closed for good: left, kicked, ended, or opened in another tab. */
   closed: [reason: CloseReason];
-  /** The server rejected an action (for example, a guest tried to change the state). */
+  /**
+   * An action did not happen: the server rejected it (for example, a guest tried
+   * to change the state), there was no connection (`not_connected`), or the
+   * message was too large (`message_too_large`).
+   */
   error: [error: TgbError];
 };
 
@@ -87,6 +91,10 @@ const MAX_QUEUED_MESSAGES = 200;
 const QUEUED_MESSAGE_TTL_MS = 10_000;
 /** While the page is alive, ping this often: it shows the server that we are not frozen. */
 const HEARTBEAT_MS = 15_000;
+/** No answer to a ping for this long: the connection is dead even if the socket looks open. */
+const ANSWER_TIMEOUT_MS = 30_000;
+/** The same when the player comes back to the tab: they are waiting, so check faster. */
+const ANSWER_TIMEOUT_ON_RETURN_MS = 5_000;
 /** After this many failed reconnects in a row, ask the server whether we may still join. */
 const FAILED_RECONNECTS_BEFORE_CHECK = 3;
 
@@ -100,6 +108,7 @@ export class Room extends Emitter<RoomEvents> {
 
   private readonly http: Http;
   private readonly identity: RoomIdentity;
+  private readonly maxMessageKb: number;
   private snapshot: RoomSnapshot;
   private status: ConnectionStatus = "connecting";
   private socket: WebSocket | null = null;
@@ -107,20 +116,23 @@ export class Room extends Emitter<RoomEvents> {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * What to send when the connection is back. Only `send` and `leave`: state
-   * changes, host transfers and kicks are not queued. After a reconnect the host
-   * sees the fresh state and decides again.
+   * changes, host transfers and kicks fail with `not_connected`. After a
+   * reconnect the host sees the fresh state and decides again.
    */
   private queue: { text: string; at: number }[] = [];
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private failedReconnects = 0;
+  /** Since when the server owes us an answer: to a ping or to a connection attempt. */
+  private waitingSince: number | null = null;
   private onVisibility: (() => void) | null = null;
   private firstWelcome: { resolve: () => void; reject: (error: TgbError) => void } | null = null;
 
   /** @internal Rooms are created by `TGB`: `createRoom`, `joinRoom`, `createScreenRoom`. */
-  constructor(http: Http, identity: RoomIdentity, me: string, snapshot: RoomSnapshot) {
+  constructor(http: Http, identity: RoomIdentity, me: string, snapshot: RoomSnapshot, maxMessageKb = Infinity) {
     super();
     this.http = http;
     this.identity = identity;
+    this.maxMessageKb = maxMessageKb;
     this.code = snapshot.code;
     this.me = me;
     this.snapshot = snapshot;
@@ -251,7 +263,8 @@ export class Room extends Emitter<RoomEvents> {
     this.connect();
     this.watchVisibility();
     this.heartbeat = setInterval(() => {
-      if (this.isOnline()) this.socket!.send(JSON.stringify({ type: "ping" }));
+      if (this.waitingSince !== null && Date.now() - this.waitingSince >= ANSWER_TIMEOUT_MS) this.dropConnection();
+      else this.ping();
     }, HEARTBEAT_MS);
     return ready;
   }
@@ -260,24 +273,54 @@ export class Room extends Emitter<RoomEvents> {
     this.reconnectTimer = null;
     const socket = new WebSocket(this.http.liveUrl(this.code, this.identity));
     this.socket = socket;
+    this.waitingSince = Date.now();
 
-    socket.onmessage = (event) => this.receive(String(event.data));
-    socket.onclose = () => {
-      if (this.socket !== socket) return;
-      this.socket = null;
-      if (this.status === "closed") return;
-      if (this.firstWelcome) {
-        // Never connected: tell the caller.
-        this.firstWelcome.reject(new TgbError("connection_failed", "could not connect to the room"));
-        this.firstWelcome = null;
-        this.finish("closed");
-        return;
-      }
-      this.setStatus("reconnecting");
-      this.failedReconnects += 1;
-      if (this.failedReconnects >= FAILED_RECONNECTS_BEFORE_CHECK) void this.checkStillAllowed();
-      this.scheduleReconnect();
+    socket.onopen = () => {
+      if (this.socket === socket) this.waitingSince = null;
     };
+    socket.onmessage = (event) => {
+      if (this.socket !== socket) return; // a dropped socket may still deliver something
+      this.waitingSince = null;
+      this.receive(String(event.data));
+    };
+    socket.onclose = () => {
+      if (this.socket === socket) this.connectionLost();
+    };
+  }
+
+  private connectionLost(): void {
+    this.socket = null;
+    this.waitingSince = null;
+    if (this.status === "closed") return;
+    if (this.firstWelcome) {
+      // Never connected: tell the caller.
+      this.firstWelcome.reject(new TgbError("connection_failed", "could not connect to the room"));
+      this.firstWelcome = null;
+      this.finish("closed");
+      return;
+    }
+    this.setStatus("reconnecting");
+    this.failedReconnects += 1;
+    if (this.failedReconnects >= FAILED_RECONNECTS_BEFORE_CHECK) void this.checkStillAllowed();
+    this.scheduleReconnect();
+  }
+
+  /** Show the server that the page is alive, and check that the server is. */
+  private ping(): void {
+    if (!this.isOnline()) return;
+    this.waitingSince ??= Date.now();
+    this.socket!.send(JSON.stringify({ type: "ping" }));
+  }
+
+  /**
+   * The server does not answer. Reconnect at once: without a network, `onclose`
+   * may come only minutes after `close()`.
+   */
+  private dropConnection(): void {
+    const socket = this.socket;
+    if (!socket) return;
+    this.connectionLost();
+    socket.close();
   }
 
   /**
@@ -308,8 +351,13 @@ export class Room extends Emitter<RoomEvents> {
     this.onVisibility = () => {
       if (document.visibilityState !== "visible" || this.status === "closed") return;
       if (this.socket) {
-        // The socket may have died in the background: a ping checks it, and a dead one closes.
-        if (this.isOnline()) this.socket.send(JSON.stringify({ type: "ping" }));
+        // The socket may have died in the background: ping, and drop it if there is no answer.
+        if (!this.isOnline()) return; // still connecting
+        const socket = this.socket;
+        this.ping();
+        setTimeout(() => {
+          if (this.socket === socket && this.waitingSince !== null) this.dropConnection();
+        }, ANSWER_TIMEOUT_ON_RETURN_MS);
         return;
       }
       if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -324,13 +372,25 @@ export class Room extends Emitter<RoomEvents> {
   }
 
   private push(message: { type: string; [field: string]: unknown }): void {
+    const canWait = message.type === "send" || message.type === "leave";
+    if (!this.isOnline() && !canWait) {
+      this.emit("error", new TgbError("not_connected", `no connection to the room, ${message.type} was not sent`));
+      return;
+    }
+
     const text = JSON.stringify(message);
+    const sizeKb = new TextEncoder().encode(text).length / 1024;
+    if (sizeKb > this.maxMessageKb) {
+      const explanation = `the message is ${Math.ceil(sizeKb)} KB, the limit is ${this.maxMessageKb} KB; it was not sent`;
+      this.emit("error", new TgbError("message_too_large", explanation));
+      return;
+    }
+
     if (this.isOnline()) {
       this.socket!.send(text);
       return;
     }
-    const worthKeeping = message.type === "send" || message.type === "leave";
-    if (!worthKeeping || this.status === "closed") return;
+    if (this.status === "closed") return;
     if (this.queue.length >= MAX_QUEUED_MESSAGES) {
       this.emit("error", new TgbError("queue_full", "offline message queue is full, message dropped"));
       return;
@@ -377,18 +437,21 @@ export class Room extends Emitter<RoomEvents> {
     this.snapshot = room;
     this.reconnectDelay = RECONNECT_FIRST_MS;
     this.failedReconnects = 0;
-    this.setStatus("online");
+    this.status = "online";
 
+    // First what was waiting, then the events: whatever their handlers send must come later.
+    const freshSince = Date.now() - QUEUED_MESSAGE_TTL_MS;
+    for (const { text, at } of this.queue.splice(0)) {
+      if (at >= freshSince) this.socket?.send(text);
+    }
+    this.ping(); // from now on the server expects pings: it will notice if the page freezes
+
+    this.emit("connection", "online");
     // The full state after a (re)connect: we may have missed something.
     this.emit("state", room.state);
     this.emit("players", room.players);
     if (hostChanged) this.emit("host", room.host, "host_timed_out");
     if (this.screen && this.screen.online !== screenWasOnline) this.emit("screen", this.screen.online);
-
-    const freshSince = Date.now() - QUEUED_MESSAGE_TTL_MS;
-    for (const { text, at } of this.queue.splice(0)) {
-      if (at >= freshSince) this.socket?.send(text);
-    }
 
     if (this.firstWelcome) {
       this.firstWelcome.resolve();

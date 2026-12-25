@@ -50,6 +50,17 @@ export interface GameInfo {
   roomMode: "server" | "p2p" | null;
 }
 
+/** The part of `GET /v1/games/me` that the SDK needs. */
+interface GameAnswer {
+  game: {
+    id: string;
+    name: string;
+    features: { rooms?: "server" | "p2p" };
+    /** `max_message_kb` is missing if the server is older than the SDK. */
+    limits?: { max_message_kb?: number };
+  };
+}
+
 export interface PlayerInfo {
   id: string;
   name: string;
@@ -88,11 +99,13 @@ export class TGB {
   /** Leaderboards (from `features.leaderboards`). */
   readonly leaderboards: Leaderboards;
   private readonly http: Http;
+  private readonly maxMessageKb: number | undefined;
   private readonly local: KeyValueStorage;
   private me: StoredPlayer | null;
 
-  private constructor(http: Http, game: GameInfo, local: KeyValueStorage) {
+  private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number) {
     this.http = http;
+    this.maxMessageKb = maxMessageKb;
     this.game = game;
     this.local = local;
     this.storage = new GameStorage(http);
@@ -103,15 +116,13 @@ export class TGB {
   /** Connect to TGB: check the key and read the game settings. */
   static async connect(options: ConnectOptions): Promise<TGB> {
     const http = new Http(options.url ?? DEFAULT_URL, options.key);
-    const answer = await http.request<{ game: { id: string; name: string; features: { rooms?: "server" | "p2p" } } }>(
-      "/v1/games/me",
-    );
+    const answer = await http.request<GameAnswer>("/v1/games/me");
     const game: GameInfo = {
       id: answer.game.id,
       name: answer.game.name,
       roomMode: answer.game.features.rooms ?? null,
     };
-    return new TGB(http, game, options.storage ?? defaultStorage());
+    return new TGB(http, game, options.storage ?? defaultStorage(), answer.game.limits?.max_message_kb);
   }
 
   /** The current player, if there is one (for example, from last time). */
@@ -246,7 +257,7 @@ export class TGB {
     if (snapshot.mode === "p2p") {
       throw new TgbError("not_supported", "p2p rooms are not supported by this SDK version yet");
     }
-    const room = new Room(this.http, identity, me, snapshot);
+    const room = new Room(this.http, identity, me, snapshot, this.maxMessageKb);
     await room.open();
     return room;
   }
