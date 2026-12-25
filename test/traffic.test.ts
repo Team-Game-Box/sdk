@@ -6,6 +6,8 @@ import { Http } from "../src/http.ts";
 import { Room, type RoomSnapshot } from "../src/room.ts";
 import { Traffic, hideSecrets, type TrafficEvent } from "../src/traffic.ts";
 import { Studio } from "../src/studio.ts";
+import { Bridge } from "../src/bridge.ts";
+import { FakeWindow, embed, later } from "./fake-windows.ts";
 
 const KEY = "tgb_pk_secretkey123";
 const TOKEN = "tgb_pt_secrettoken456";
@@ -119,34 +121,42 @@ test("WebSocket: open, messages both ways, no key or token in the address", asyn
   assert.ok(events[0]!.path.endsWith("/live?key=[hidden]&player=[hidden]"), events[0]!.path);
 });
 
-function fakeParent(): { posted: { message: any; origin: string }[] } {
-  const posted: { message: any; origin: string }[] = [];
-  const parent = { postMessage: (message: any, origin: string) => posted.push({ message, origin }) };
-  (globalThis as any).window = { parent, location: { search: "" } };
-  return { posted };
+// A studio page that exposes `traffic`, and our game in a frame of it.
+function studioPage(): { received: unknown[]; frame: FakeWindow } {
+  const page = new FakeWindow("https://tgb.example");
+  const frame = new FakeWindow("https://game.example");
+  const { toFrame } = embed(page, frame);
+  const received: unknown[] = [];
+  new Bridge({ role: "parent", peerOrigin: "https://game.example", window: page, peer: () => toFrame, contract: { exposes: { traffic: (event: unknown) => void received.push(event) } } });
+  return { received, frame };
 }
 
 const event: TrafficEvent = { at: 1, kind: "http", direction: "out", method: "GET", path: "/v1/games/me", status: 200 };
 
-test("studio: events wait for the answer, then go to our own server's origin only", () => {
-  const { posted } = fakeParent();
+test("studio: events wait for the answer, then reach the studio page in order", async () => {
+  const { received, frame } = studioPage();
+  (globalThis as any).window = frame;
   const studio = new Studio(2, "https://tgb.example/");
   studio.observe(event);
-  assert.equal(posted.length, 0);
+  await later();
+  assert.equal(received.length, 0);
   studio.decide(true);
-  studio.observe(event);
-  assert.equal(posted.length, 2);
-  assert.equal(posted[0]!.origin, "https://tgb.example");
-  assert.deepEqual([posted[0]!.message.source, posted[0]!.message.seat], ["tgb-studio", 2]);
+  studio.observe({ ...event, at: 2 });
+  await later();
+  assert.deepEqual(received.map((item: any) => item.at), [1, 2]);
 });
 
-test("studio: a game that was not allowed sends nothing, even by hand", () => {
-  const { posted } = fakeParent();
+test("studio: a game that was not allowed sends nothing, not even a hello", async () => {
+  const { received, frame } = studioPage();
+  let posted = 0;
+  frame.parent = { postMessage: () => void posted++ };
+  (globalThis as any).window = frame;
   const studio = new Studio(1, "https://tgb.example");
   studio.observe(event);
   studio.decide(false);
   studio.observe(event);
-  assert.equal(posted.length, 0);
+  await later();
+  assert.equal(posted + received.length, 0);
 });
 
 test("studio: every seat has its own storage", () => {
@@ -165,8 +175,9 @@ test("studio: every seat has its own storage", () => {
 import { TGB } from "../src/tgb.ts";
 
 async function connectInFrame(studioFlag: boolean | undefined, search: string) {
-  const { posted } = fakeParent();
-  (globalThis as any).window.location.search = search;
+  const { received, frame } = studioPage();
+  (frame as any).location = { search };
+  (globalThis as any).window = frame;
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({ game: { id: "g_1", name: "Mafia", features: { rooms: "server", studio: studioFlag } } }), {
       status: 200,
@@ -179,26 +190,25 @@ async function connectInFrame(studioFlag: boolean | undefined, search: string) {
   };
   const tgb = await TGB.connect({ key: KEY, url: "https://tgb.example", storage });
   await tgb.newPlayer("Ann").catch(() => {}); // the fake answers with the game, not a player: only the traffic matters
-  return { posted, data };
+  await later();
+  return { received: received as any[], data };
 }
 
 test("TGB.connect: allowed game in a studio frame reports its traffic", async () => {
-  const { posted } = await connectInFrame(true, "?tgb_studio=3");
-  assert.equal(posted[0]!.message.seat, 3);
-  assert.equal(posted[0]!.message.event.path, "/v1/games/me");
-  assert.equal(posted[0]!.origin, "https://tgb.example");
+  const { received } = await connectInFrame(true, "?tgb_studio=3");
+  assert.equal(received[0].path, "/v1/games/me");
 });
 
 test("TGB.connect: a game without the permission sends nothing even with ?tgb_studio=1", async () => {
   for (const flag of [false, undefined]) {
-    const { posted } = await connectInFrame(flag, "?tgb_studio=1");
-    assert.equal(posted.length, 0);
+    const { received } = await connectInFrame(flag, "?tgb_studio=1");
+    assert.equal(received.length, 0);
   }
 });
 
 test("TGB.connect: outside a studio frame nothing is sent and storage is not prefixed", async () => {
-  const { posted, data } = await connectInFrame(true, "");
-  assert.equal(posted.length, 0);
+  const { received, data } = await connectInFrame(true, "");
+  assert.equal(received.length, 0);
   assert.ok([...data.keys()].every((key) => !key.startsWith("studio")));
 });
 
@@ -268,8 +278,8 @@ test("nobody watches: the game gets plain objects, nothing is wrapped", async ()
 });
 
 test("a studio game that was not allowed is not wrapped either", async () => {
-  const { posted } = await connectInFrame(false, "?tgb_studio=1");
-  assert.equal(posted.length, 0);
+  const { received } = await connectInFrame(false, "?tgb_studio=1");
+  assert.equal(received.length, 0);
   const tgb = await TGB.connect({ key: KEY, url: "https://tgb.example" });
   assert.equal(types.isProxy(tgb), false);
 });

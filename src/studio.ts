@@ -12,15 +12,16 @@
 //   - every seat has its own storage, so four phones are four different
 //     players and the visitor's usual game is untouched.
 
+import { Bridge } from "./bridge.ts";
 import type { KeyValueStorage } from "./tgb.ts";
 import type { TrafficEvent, TrafficObserver } from "./traffic.ts";
 
-/** What the studio page receives in `message` events. */
-export interface StudioMessage {
-  source: "tgb-studio";
-  seat: number;
-  event: TrafficEvent;
-}
+/**
+ * The contract between a game frame and the studio page (a `Bridge`, see bridge.ts).
+ * The studio exposes `traffic(event)`; the frame exposes nothing. The studio knows
+ * the seat from the frame the message came from, so the frame does not say it.
+ */
+export const STUDIO_CONTRACT = { expects: ["traffic"] } as const;
 
 const MAX_WAITING_EVENTS = 200;
 
@@ -39,7 +40,7 @@ export class Studio {
   readonly seat: number;
   private readonly serverOrigin: string;
   private waiting: TrafficEvent[] | null = [];
-  private allowed = false;
+  private bridge: Bridge | null = null;
 
   constructor(seat: number, serverUrl: string) {
     this.seat = seat;
@@ -50,14 +51,16 @@ export class Studio {
   decide(allowed: boolean): void {
     const waiting = this.waiting ?? [];
     this.waiting = null;
-    this.allowed = allowed;
-    if (allowed) waiting.forEach((event) => this.send(event));
+    // Not allowed: no bridge, so the frame does not even say hello.
+    if (!allowed) return;
+    this.bridge = new Bridge({ role: "frame", peerOrigin: this.serverOrigin, contract: { expects: [...STUDIO_CONTRACT.expects] } });
+    waiting.forEach((event) => this.send(event));
   }
 
   readonly observe: TrafficObserver = (event) => {
     if (this.waiting) {
       if (this.waiting.length < MAX_WAITING_EVENTS) this.waiting.push(event);
-    } else if (this.allowed) {
+    } else if (this.bridge) {
       this.send(event);
     }
   };
@@ -73,7 +76,6 @@ export class Studio {
   }
 
   private send(event: TrafficEvent): void {
-    const message: StudioMessage = { source: "tgb-studio", seat: this.seat, event };
-    window.parent.postMessage(message, this.serverOrigin);
+    this.bridge?.notify("traffic", event);
   }
 }
