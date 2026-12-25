@@ -168,6 +168,7 @@ test("the browser goes offline and back: reconnecting at once, then connecting a
   } finally {
     delete (globalThis as { window?: unknown }).window;
   }
+});
 
 test("end() sends its request with keepalive, so it survives the page closing", async () => {
   const realFetch = globalThis.fetch;
