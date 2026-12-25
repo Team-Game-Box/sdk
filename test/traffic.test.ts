@@ -252,7 +252,7 @@ test("the game's calls and the SDK's events are reported, and the game still wor
   assert.deepEqual(calls.slice(0, 4), ["out:tgb.player", "in:tgb.player", "out:tgb.createRoom", "in:tgb.createRoom"]);
   const created = events.find((event) => event.path === "tgb.createRoom" && event.direction === "out");
   assert.deepEqual(created?.request, [{ maxPlayers: 4 }]);
-  assert.deepEqual(events.find((event) => event.path === "tgb.createRoom" && event.direction === "in")?.response, { Room: "KQZT" });
+  assert.deepEqual(events.find((event) => event.path === "tgb.createRoom" && event.direction === "in")?.response, { room: "KQZT" });
   assert.ok(events.some((event) => event.path === "room.updateState" && event.direction === "out"), "calls on the room are reported");
   assert.ok(events.some((event) => event.kind === "event" && event.name === "state"), "events are reported");
   // inner calls of the SDK are not the game's calls
@@ -285,7 +285,7 @@ test("safeValue: functions, cycles and class instances do not break anything", (
   const shown = safeValue([() => 1, loop, new Thing(), new Error("boom"), 3n]) as any[];
   assert.equal(shown[0], "ƒ");
   assert.equal(shown[1].self, "[circular]");
-  assert.equal(shown[2], "[Thing]");
+  assert.equal(shown[2], "[object]");
   assert.deepEqual(shown[3], { error: "Error", message: "boom" });
   assert.equal(shown[4], "3");
 });

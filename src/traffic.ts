@@ -67,7 +67,8 @@ export function safeValue(value: unknown, depth = 0, seen = new Set<object>()): 
   const isPlain = prototype === Object.prototype || prototype === null;
   if (!Array.isArray(value) && !isPlain) {
     const code = (value as { code?: unknown }).code;
-    return typeof code === "string" ? { [prototype.constructor.name]: code } : `[${prototype?.constructor?.name ?? "object"}]`;
+    // A room has a code. Class names are not shown: a bundler may shorten them.
+    return typeof code === "string" ? { room: code } : "[object]";
   }
   if (depth >= 8) return "[too deep]";
   seen.add(value);
