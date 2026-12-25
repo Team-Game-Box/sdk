@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `room.end()` sends its request with `keepalive`, so a game can close its room from `pagehide` when the page is closed.
+
 ## 0.3.0 (2026-12-25)
 
 - Presence: the SDK sends a signal (`POST /v1/presence`) every 30 seconds while the player is in the game, so the platform counts the players' time, also for games without rooms. It starts with `tgb.player(name)` and works without rooms. A hidden browser tab sends nothing, a Node process is not kept alive by it. `TGB.connect({ presence: false })` turns it off.
