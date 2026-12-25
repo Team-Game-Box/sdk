@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-25)
 
 - Presence: the SDK sends a signal (`POST /v1/presence`) every 30 seconds while the player is in the game, so the platform counts the players' time, also for games without rooms. It starts with `tgb.player(name)` and works without rooms. A hidden browser tab sends nothing, a Node process is not kept alive by it. `TGB.connect({ presence: false })` turns it off.
 - Public rooms: `tgb.createRoom({ visibility: "public", name })`, `room.update({ visibility, name, inProgress })`, `room.visibility`, `room.name`, `room.inProgress` and the `info` event. `tgb.rooms.explorePublic()` follows the live list of the game's open rooms (`rooms`, `added`, `updated`, `removed` events, reconnects by itself); `tgb.rooms.listPublic()` gives it once. `tgb.game.publicRooms` shows the game's settings. Room names are checked by the server (`room_name_not_allowed`). Needs a server with `features.public_rooms` and the `rooms:list` scope.
