@@ -13,6 +13,7 @@
 // reconnecting after the tab was in the background, and host changes.
 
 import { Presence } from "./presence.ts";
+import { type LinkCode, createLinkCode } from "./player-link.ts";
 import { Http, TgbError, type RoomIdentity } from "./http.ts";
 import { Room, SCREEN_ID, type RoomSnapshot, type Visibility } from "./room.ts";
 import { Rooms } from "./public-rooms.ts";
@@ -30,6 +31,7 @@ export { roomCodeFromLink } from "./join-link.ts";
 export { GameStorage, Collection, type StoredDocument, type FindQuery, type FieldCondition } from "./storage.ts";
 export { Leaderboards, Leaderboard, type LeaderboardEntry, type SubmitResult, type TopOptions } from "./leaderboards.ts";
 export type { TrafficEvent, TrafficObserver } from "./traffic.ts";
+export type { LinkCode } from "./player-link.ts";
 export { applyMergePatch, createMergePatch, type Json } from "./merge-patch.ts";
 
 export const DEFAULT_URL = "https://tgb.kovalev.app";
@@ -223,6 +225,15 @@ export class TGB {
     writeJson(this.local, this.storageKey("player"), this.me);
     this.presence?.start(created.token);
     return created.player;
+  }
+
+  /**
+   * A one-time code that links the current player to the person's TGB account, so
+   * their play time counts (reviews in the catalog need it). Show `code`, or open
+   * `url`: the TGB page with the code filled in. Valid for 10 minutes, works once.
+   */
+  async createLinkCode(): Promise<LinkCode> {
+    return createLinkCode(this.http, this.requirePlayer().token);
   }
 
   /** Create a room. I am its host. */
