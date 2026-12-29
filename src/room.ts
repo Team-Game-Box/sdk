@@ -43,6 +43,8 @@ export type CloseReason =
 export interface RoomSettings {
   max_players: number;
   host_timeout_seconds: number;
+  /** How many seconds the room lives with nobody connected. */
+  empty_timeout_seconds: number;
 }
 
 /** Private rooms are joined by their code only; public rooms are also listed (see public-rooms.ts). */

@@ -94,11 +94,25 @@ export interface PlayerInfo {
   name: string;
 }
 
+/** The body of `POST /v1/rooms`. Fields left out stay out: the server picks the defaults. */
+export function createRoomBody(options: CreateRoomOptions | CreateScreenRoomOptions): Record<string, unknown> {
+  return {
+    max_players: options.maxPlayers,
+    host_timeout_seconds: "hostTimeoutSeconds" in options ? options.hostTimeoutSeconds : undefined,
+    empty_timeout_seconds: options.emptyTimeoutSeconds,
+    state: options.state,
+    visibility: options.visibility,
+    name: options.name,
+  };
+}
+
 export interface CreateRoomOptions {
   /** How many players can join. */
   maxPlayers?: number;
   /** After how many seconds a missing host is replaced. 60 by default. */
   hostTimeoutSeconds?: number;
+  /** How many seconds an empty room (nobody connected) lives before it is deleted. 60 to 1800, 900 (15 minutes) by default. */
+  emptyTimeoutSeconds?: number;
   /** Initial state. */
   state?: unknown;
   /** `"private"` by default: joined by the code only. `"public"`: listed in `tgb.rooms.explorePublic()` (needs `features.public_rooms`). */
@@ -110,6 +124,8 @@ export interface CreateRoomOptions {
 export interface CreateScreenRoomOptions {
   /** How many players can join. The screen is not a player and takes no place. */
   maxPlayers?: number;
+  /** How many seconds a room with nobody connected lives. 60 to 1800, 900 by default. A room with the screen online is not empty. */
+  emptyTimeoutSeconds?: number;
   /** Initial state. */
   state?: unknown;
   /** As in `createRoom`: a screen can open its room to the public list. */
@@ -243,13 +259,7 @@ export class TGB {
     const snapshot = await this.http.request<RoomSnapshot>("/v1/rooms", {
       method: "POST",
       playerToken: me.token,
-      body: {
-        max_players: options.maxPlayers,
-        host_timeout_seconds: options.hostTimeoutSeconds,
-        state: options.state,
-        visibility: options.visibility,
-        name: options.name,
-      },
+      body: createRoomBody(options),
     });
     return this.enterAsPlayer(snapshot);
   }
@@ -266,7 +276,7 @@ export class TGB {
       "/v1/rooms",
       {
         method: "POST",
-        body: { screen: true, max_players: options.maxPlayers, state: options.state, visibility: options.visibility, name: options.name },
+        body: { screen: true, ...createRoomBody(options) },
       },
     );
     const saved: StoredScreenRoom = { code: snapshot.code, token };

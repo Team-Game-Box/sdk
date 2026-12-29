@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tgb.createRoom({ emptyTimeoutSeconds })` and `tgb.createScreenRoom({ emptyTimeoutSeconds })`: how long a room with nobody connected lives before the server deletes it. 60 to 1800 seconds, 900 (15 minutes) by default; it was a fixed 30 minutes. Each room has its own, so one game can keep a quick match for a minute and a long campaign for half an hour. `room.settings.empty_timeout_seconds` shows it. Needs a server that knows the field; an older server ignores it and keeps its own time.
+
 ## 0.5.0 (2026-12-26)
 
 - Players can be linked to a TGB account: `await tgb.createLinkCode()` gives `{ code, expiresIn, url }`, a one-time code (10 minutes, works once) that the person enters on the TGB site, or the `url` of that page with the code filled in. From then on the player's play time counts for the account, which reviews in the catalog need.
