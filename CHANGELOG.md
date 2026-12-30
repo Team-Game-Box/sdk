@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-30)
 
 - `tgb.createRoom({ emptyTimeoutSeconds })` and `tgb.createScreenRoom({ emptyTimeoutSeconds })`: how long a room with nobody connected lives before the server deletes it. 60 to 1800 seconds, 900 (15 minutes) by default; it was a fixed 30 minutes. Each room has its own, so one game can keep a quick match for a minute and a long campaign for half an hour. `room.settings.empty_timeout_seconds` shows it. Needs a server that knows the field; an older server ignores it and keeps its own time.
 
