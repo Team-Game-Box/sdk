@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.6.0 (2026-12-30)
+## Unreleased
 
 - Signing in with a TGB account (OAuth 2.0 code + PKCE, no secret in the game). `await tgb.player.signIn()` opens the TGB sign-in window (the same tab if the browser blocks popups) and resolves with `{ id, name, avatar }`; `tgb.player.signOut()` forgets the sign-in on this device; `tgb.player.signedIn`, `.id`, `.name`, `.avatar` and `tgb.player.on("change", (player | null) => ...)` tell who plays. The sign-in is kept in the game's storage and renewed by the SDK (an access token for an hour, a refresh token for 90 days from the last use), so rooms, leaderboards, presence and the WebSocket keep working while the person plays. The person's play time and reviews go to their account. The game's site must be in the game's `allowed_origins`. `tgb.player(name)` still works and, for a signed-in person, returns the signed-in player. Without signing in nothing changes. Needs a server with ADR 011 sign-in.
 - **Removed:** `tgb.createLinkCode()` and the `LinkCode` type. The platform no longer links by code: the person signs in with `tgb.player.signIn()` instead.
+
+## 0.6.0 (2026-12-30)
 
 - `tgb.createRoom({ emptyTimeoutSeconds })` and `tgb.createScreenRoom({ emptyTimeoutSeconds })`: how long a room with nobody connected lives before the server deletes it. 60 to 1800 seconds, 900 (15 minutes) by default; it was a fixed 30 minutes. Each room has its own, so one game can keep a quick match for a minute and a long campaign for half an hour. `room.settings.empty_timeout_seconds` shows it. Needs a server that knows the field; an older server ignores it and keeps its own time.
 
