@@ -49,6 +49,19 @@ room.sendToHost({ guess: "cat" });
 
 Draw first, then subscribe: the first `state` and `players` events fire before your code gets the room.
 
+### Signing in with a TGB account (optional)
+
+A "Sign in with TGB" button gives the game the player's name and avatar, and puts their play time and reviews on their TGB account. The game's site must be in its `allowed_origins` first (`pnpm origins` in the template).
+
+```ts
+button.onclick = () => tgb.player.signIn();          // opens the TGB window; remembered afterwards
+tgb.player.on("change", (player) => showName(player?.name));
+if (tgb.player.signedIn) showName(tgb.player.name);  // also .id and .avatar
+tgb.player.signOut();                                // forget it on this device
+```
+
+Without signing in everything works as before, with `tgb.player("Ann")`.
+
 What the SDK guarantees, how to come back after a reload, shared screens, security, and every method, event and error: [tgb.kovalev.app/docs/sdk](https://tgb.kovalev.app/docs/sdk/).
 
 ## Development

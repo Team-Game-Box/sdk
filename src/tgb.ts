@@ -13,7 +13,7 @@
 // reconnecting after the tab was in the background, and host changes.
 
 import { Presence } from "./presence.ts";
-import { type LinkCode, createLinkCode } from "./player-link.ts";
+import { PlayerAuth, type PlayerProfile } from "./signin.ts";
 import { Http, TgbError, type RoomIdentity } from "./http.ts";
 import { Room, SCREEN_ID, type RoomSnapshot, type Visibility } from "./room.ts";
 import { Rooms } from "./public-rooms.ts";
@@ -31,7 +31,7 @@ export { roomCodeFromLink } from "./join-link.ts";
 export { GameStorage, Collection, type StoredDocument, type FindQuery, type FieldCondition } from "./storage.ts";
 export { Leaderboards, Leaderboard, type LeaderboardEntry, type SubmitResult, type TopOptions } from "./leaderboards.ts";
 export type { TrafficEvent, TrafficObserver } from "./traffic.ts";
-export type { LinkCode } from "./player-link.ts";
+export type { PlayerProfile } from "./signin.ts";
 export { applyMergePatch, createMergePatch, type Json } from "./merge-patch.ts";
 
 export const DEFAULT_URL = "https://tgb.kovalev.app";
@@ -94,6 +94,35 @@ export interface PlayerInfo {
   name: string;
 }
 
+/**
+ * `tgb.player`: call it with a name to get an anonymous player, or use it to sign in
+ * with a TGB account. Before the person signs in everything works as it always did.
+ */
+export interface PlayerApi {
+  /** An anonymous player, remembered in this browser. If the person is signed in, returns the signed-in player and ignores the name. */
+  (name: string): Promise<PlayerInfo>;
+  /** The current player's id (in this game), or `null` if there is no player yet. */
+  readonly id: string | null;
+  /** The current player's name: the account's name if signed in, `null` if there is no player yet. */
+  readonly name: string | null;
+  /** The signed-in player's avatar address, or `null` (anonymous players have none). */
+  readonly avatar: string | null;
+  /** Whether the person is signed in with a TGB account. */
+  readonly signedIn: boolean;
+  /**
+   * Open the TGB sign-in window (a popup, or this tab if the browser blocks popups)
+   * and wait. The person signs in with any method or plays as a guest, then agrees
+   * the first time. Rejects with `sign_in_cancelled` (the window was closed) or
+   * `access_denied` (the person refused). The game's site must be in the game's
+   * `allowed_origins`. The sign-in is remembered and renewed by the SDK.
+   */
+  signIn(): Promise<PlayerProfile>;
+  /** Forget the sign-in on this device. The person can revoke the game's access in their TGB account. */
+  signOut(): void;
+  /** Subscribe to `"change"`: the player who signed in, or `null` after signing out. Returns a function that unsubscribes. */
+  on(event: "change", handler: (player: PlayerProfile | null) => void): () => void;
+}
+
 /** The body of `POST /v1/rooms`. Fields left out stay out: the server picks the defaults. */
 export function createRoomBody(options: CreateRoomOptions | CreateScreenRoomOptions): Record<string, unknown> {
   return {
@@ -151,11 +180,14 @@ export class TGB {
   readonly leaderboards: Leaderboards;
   /** Public rooms: `tgb.rooms.explorePublic()` follows the list of open rooms. */
   readonly rooms: Rooms;
+  /** The player: `tgb.player(name)`, `tgb.player.signIn()`, `tgb.player.name`. See `PlayerApi`. */
+  readonly player: PlayerApi;
   private readonly http: Http;
   private readonly maxMessageKb: number | undefined;
   private readonly local: KeyValueStorage;
   private me: StoredPlayer | null;
   private readonly presence: Presence | null;
+  private readonly auth: PlayerAuth;
 
   private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number, presence = true) {
     this.http = http;
@@ -163,10 +195,13 @@ export class TGB {
     this.game = game;
     this.local = local;
     this.storage = new GameStorage(http);
+    this.auth = new PlayerAuth(http, local, game.id);
     this.leaderboards = new Leaderboards(http, () => this.requirePlayer().token);
     this.rooms = new Rooms(http);
     this.me = readJson<StoredPlayer>(local, this.storageKey("player"));
     this.presence = presence ? new Presence(http) : null;
+    this.player = this.createPlayerApi();
+    this.auth.on("change", () => this.followSignIn());
   }
 
   /** Connect to TGB: check the key and read the game settings. */
@@ -203,20 +238,27 @@ export class TGB {
         : null,
     };
     const tgb = new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb, options.presence !== false);
+    // Back from the TGB sign-in page, or signed in last time?
+    await tgb.auth.finishReturn();
+    await tgb.auth.restore();
+    if (tgb.auth.profile) tgb.followSignIn();
     // Someone watches: the game also gets objects that report its calls.
     return traffic.active ? observe(tgb, "tgb", traffic) : tgb;
   }
 
   /** The current player, if there is one (for example, from last time). */
   get currentPlayer(): PlayerInfo | null {
-    return this.me && { id: this.me.id, name: this.me.name };
+    const me = this.current();
+    return me && { id: me.id, name: me.name };
   }
 
   /**
    * An anonymous player. If this browser already has a player with this name and
    * the server remembers them, returns that player; otherwise creates a new one.
    */
-  async player(name: string): Promise<PlayerInfo> {
+  private async anonymousPlayer(name: string): Promise<PlayerInfo> {
+    const signedIn = this.signedInPlayer();
+    if (signedIn) return { id: signedIn.id, name: signedIn.name };
     if (this.me) {
       try {
         const known = await this.http.request<PlayerInfo>("/v1/players/me", { playerToken: this.me.token });
@@ -231,8 +273,10 @@ export class TGB {
     return this.newPlayer(name);
   }
 
-  /** Create a new player, even if this browser already has one. */
+  /** Create a new player, even if this browser already has one. A signed-in person stays the signed-in player. */
   async newPlayer(name: string): Promise<PlayerInfo> {
+    const signedIn = this.signedInPlayer();
+    if (signedIn) return { id: signedIn.id, name: signedIn.name };
     const created = await this.http.request<{ player: PlayerInfo; token: string }>("/v1/players", {
       method: "POST",
       body: { name },
@@ -243,18 +287,10 @@ export class TGB {
     return created.player;
   }
 
-  /**
-   * A one-time code that links the current player to the person's TGB account, so
-   * their play time counts (reviews in the catalog need it). Show `code`, or open
-   * `url`: the TGB page with the code filled in. Valid for 10 minutes, works once.
-   */
-  async createLinkCode(): Promise<LinkCode> {
-    return createLinkCode(this.http, this.requirePlayer().token);
-  }
-
   /** Create a room. I am its host. */
   async createRoom(options: CreateRoomOptions = {}): Promise<Room> {
     this.requireSupportedRooms();
+    await this.auth.ensureFresh();
     const me = this.requirePlayer();
     const snapshot = await this.http.request<RoomSnapshot>("/v1/rooms", {
       method: "POST",
@@ -309,6 +345,7 @@ export class TGB {
   /** Join a room by its code (or come back to it after a page reload). */
   async joinRoom(code: string): Promise<Room> {
     this.requireSupportedRooms();
+    await this.auth.ensureFresh();
     const me = this.requirePlayer();
     const snapshot = await this.http.request<RoomSnapshot>(`/v1/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`, {
       method: "POST",
@@ -329,7 +366,14 @@ export class TGB {
 
   private async enterAsPlayer(snapshot: RoomSnapshot): Promise<Room> {
     const me = this.requirePlayer();
-    const room = await this.openRoom(snapshot, me.id, { playerToken: me.token });
+    // A getter: a signed-in player's token is renewed while the room is open.
+    const tgb = this;
+    const identity = {
+      get playerToken() {
+        return tgb.current()?.token ?? me.token;
+      },
+    };
+    const room = await this.openRoom(snapshot, me.id, identity);
 
     this.local.setItem(this.storageKey("room"), room.code);
     room.on("closed", (reason) => {
@@ -371,8 +415,42 @@ export class TGB {
   }
 
   private requirePlayer(): StoredPlayer {
-    if (!this.me) throw new TgbError("no_player", "call tgb.player(name) first");
-    return this.me;
+    const me = this.current();
+    if (!me) throw new TgbError("no_player", "call tgb.player(name) or tgb.player.signIn() first");
+    return me;
+  }
+
+  /** The signed-in player if there is one, otherwise this browser's anonymous player. */
+  private current(): StoredPlayer | null {
+    return this.signedInPlayer() ?? this.me;
+  }
+
+  private signedInPlayer(): (StoredPlayer & { avatar: string | null }) | null {
+    const profile = this.auth.profile;
+    const token = this.auth.token;
+    return profile && token ? { ...profile, token } : null;
+  }
+
+  /** `tgb.player`: the call for anonymous players with the sign-in on it. */
+  private createPlayerApi(): PlayerApi {
+    const call = (name: string) => this.anonymousPlayer(name);
+    const read = (get: () => unknown) => ({ get, enumerable: true });
+    return Object.defineProperties(call, {
+      id: read(() => this.current()?.id ?? null),
+      name: read(() => this.current()?.name ?? null),
+      avatar: read(() => this.signedInPlayer()?.avatar ?? null),
+      signedIn: read(() => this.auth.profile !== null),
+      signIn: { value: () => this.auth.signIn(), enumerable: true },
+      signOut: { value: () => this.auth.signOut(), enumerable: true },
+      on: { value: (event: "change", handler: (player: PlayerProfile | null) => void) => this.auth.on(event, handler), enumerable: true },
+    }) as unknown as PlayerApi;
+  }
+
+  /** Signed in or out: the presence signal goes on for the player who is current now. */
+  private followSignIn(): void {
+    if (this.auth.profile) this.presence?.start(() => this.auth.token);
+    else if (this.me) this.presence?.start(this.me.token);
+    else this.presence?.stop();
   }
 
   /** Storage key: server address + game. A player of one server is never sent to another. */

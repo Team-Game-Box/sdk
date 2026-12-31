@@ -39,7 +39,10 @@ export function observe<T extends object>(target: T, label: string, traffic: Tra
       const value = Reflect.get(object, name, object); // getters run on the real object
       if (typeof name === "symbol") return value;
       if (typeof value === "function") {
-        return NOT_REPORTED.has(name) ? value.bind(object) : reported(object, value, `${label}.${name}`, traffic);
+        if (NOT_REPORTED.has(name)) return value.bind(object);
+        const call = reported(object, value, `${label}.${name}`, traffic);
+        // `tgb.player` is a function with properties (`signIn`, `name`, ...): keep them.
+        return Object.keys(value).length > 0 ? withProperties(call, value) : call;
       }
       const inner = labelOf(value);
       return inner && value !== null && typeof value === "object" ? observe(value, `${label}.${name}`, traffic) : value;
@@ -84,4 +87,9 @@ function reported(object: object, method: Function, path: string, traffic: Traff
 function wrap(value: unknown, traffic: Traffic): unknown {
   const label = labelOf(value);
   return label && value !== null && typeof value === "object" ? observe(value, label, traffic) : value;
+}
+
+/** A reported call that still has the properties of the function it stands for. */
+function withProperties(call: Function, original: Function): Function {
+  return new Proxy(call, { get: (_, name) => Reflect.get(original, name, original) });
 }

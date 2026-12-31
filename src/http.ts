@@ -22,6 +22,8 @@ export interface RequestOptions {
   screenToken?: string;
   /** Let the request finish even if the page is closed (for a last request on leaving). */
   keepalive?: boolean;
+  /** The body and the answer carry secrets (tokens): observers see `[hidden]` instead. */
+  hideBody?: boolean;
 }
 
 /** Who connects to a room: a player or the room's screen. The token proves it. */
@@ -59,8 +61,8 @@ export class Http {
         status,
         durationMs: Date.now() - startedAt,
         headers: shown,
-        request: options.body,
-        response,
+        request: options.hideBody && options.body !== undefined ? HIDDEN : options.body,
+        response: options.hideBody && response !== undefined && status < 400 ? HIDDEN : response,
       });
     };
 
