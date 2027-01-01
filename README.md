@@ -49,18 +49,19 @@ room.sendToHost({ guess: "cat" });
 
 Draw first, then subscribe: the first `state` and `players` events fire before your code gets the room.
 
-### Signing in with a TGB account (optional)
+### Players and signing in with a TGB account (optional)
 
-A "Sign in with TGB" button gives the game the player's name and avatar, and puts their play time and reviews on their TGB account. The game's site must be in its `allowed_origins` first (`pnpm origins` in the template).
+A person plays at once: `TGB.connect` makes an anonymous player with an issued name ("Brave Fox 4821"). Signing in with a TGB account gives the game the player's name and avatar, and puts their play time and reviews on their account; the time and the name from before signing in are not lost. The game's site must be in its `allowed_origins` first (`pnpm origins` in the template).
 
 ```ts
-button.onclick = () => tgb.player.signIn();          // opens the TGB window; remembered afterwards
-tgb.player.on("change", (player) => showName(player?.name));
-if (tgb.player.signedIn) showName(tgb.player.name);  // also .id and .avatar
-tgb.player.signOut();                                // forget it on this device
+tgb.player.name;                                       // "Brave Fox 4821" until the game or the person changes it
+await tgb.player.rename("Ann");                        // an anonymous player's name, or an account's on the TGB origin
+button.onclick = () => tgb.player.signIn({ reason: "review" }); // on the page for games on TGB, else the TGB window
+tgb.on("player:change", (player) => showName(player?.name, player?.signedIn));
+tgb.player.signOut();                                  // forget it on this device
 ```
 
-Without signing in everything works as before, with `tgb.player("Ann")`.
+You choose when to ask and how: `signIn({ mode: "inline" | "window" | "redirect" | "auto", methods, name, lang, reason, keep })`. On the TGB origin, `mode: "inline"` draws nothing itself: listen to `tgb.on("signin:open", ...)`, show your panel and call `tgb.auth.passkey.login()` / `.register()`. Without a listener, `auto` uses the TGB window. `redirect` goes through the same tab; give `keep` what the page must get back and read it with `tgb.player.takeReturn()`. `tgb.player(name)` still works for games that ask the name themselves (`connect({ autoName: false })`).
 
 What the SDK guarantees, how to come back after a reload, shared screens, security, and every method, event and error: [tgb.kovalev.app/docs/sdk](https://tgb.kovalev.app/docs/sdk/).
 
