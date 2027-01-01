@@ -24,6 +24,11 @@ export interface RequestOptions {
   keepalive?: boolean;
   /** The body and the answer carry secrets (tokens): observers see `[hidden]` instead. */
   hideBody?: boolean;
+  /**
+   * A request of the TGB site, not of the game: no game key, the site's cookie goes with it.
+   * It works on a page of the TGB origin only (on-page sign-in, ADR 012).
+   */
+  site?: boolean;
 }
 
 /** Who connects to a room: a player or the room's screen. The token proves it. */
@@ -42,7 +47,7 @@ export class Http {
   }
 
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const headers: Record<string, string> = { authorization: `Bearer ${this.key}` };
+    const headers: Record<string, string> = options.site ? {} : { authorization: `Bearer ${this.key}` };
     if (options.body !== undefined) headers["content-type"] = "application/json";
     if (options.playerToken) headers["x-player-token"] = options.playerToken;
     if (options.screenToken) headers["x-screen-token"] = options.screenToken;
@@ -51,7 +56,8 @@ export class Http {
     const startedAt = Date.now();
     const report = (status: number, response?: unknown) => {
       if (!this.traffic.active) return;
-      const shown: Record<string, string> = { ...headers, authorization: `Bearer ${HIDDEN}` };
+      const shown: Record<string, string> = { ...headers };
+      if (!options.site) shown.authorization = `Bearer ${HIDDEN}`;
       for (const name of ["x-player-token", "x-screen-token"]) if (name in shown) shown[name] = HIDDEN;
       this.traffic.emit({
         kind: "http",
@@ -73,6 +79,7 @@ export class Http {
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
         keepalive: options.keepalive,
+        credentials: options.site ? "same-origin" : undefined,
       });
     } catch {
       report(0);

@@ -13,6 +13,17 @@
 //   4. The access token lives an hour, the SDK refreshes it by itself with the
 //      refresh token. Both are kept in the game's storage (localStorage).
 //
+// Three ways to sign in (`SignInOptions.mode`), the first two are described above:
+//   - "window": the popup; "redirect": this tab (also the fallback of a blocked popup);
+//   - "inline" (ADR 012): on the page, for games that live on the TGB origin. There is no
+//     window and no navigation: the person signs in to the TGB site with a passkey (or
+//     an email code, later) through `tgb.auth.*` (site-auth.ts), and `finishInline()` swaps
+//     that site session for the game's tokens. The core has no interface: it says
+//     "signin:open" and the game (or the UI kit) draws the panel.
+//   - "auto": inline on the TGB origin when someone listens to "signin:open", otherwise "window".
+// In every way the anonymous player's token goes along, so the server moves the player and
+// its play time to the account (player-claim).
+//
 // The browser parts (window, popup, channel) are behind `Page`, so tests can
 // replace them.
 
@@ -45,6 +56,59 @@ interface Session {
   /** When the access token ends, in milliseconds since 1970. */
   expiresAt: number;
   player: PlayerProfile;
+  /** How many seconds of an anonymous player's play the sign-in moved to the account, if it did. */
+  claimedSeconds?: number;
+}
+
+/** How to sign in. */
+export type SignInMode = "auto" | "inline" | "window" | "redirect";
+/** A way for a person to prove who they are. */
+export type SignInMethod = "passkey" | "email";
+
+export interface SignInOptions {
+  /** `"auto"` by default: on the page if the game lives on the TGB origin and something draws the panel, else in the TGB window (the same tab if the browser blocks it). */
+  mode?: SignInMode;
+  /** The methods to offer, in order. All available ones by default (email is not available yet). Tells the panel what to show; the TGB window decides itself. */
+  methods?: SignInMethod[];
+  /** The name for the account of a new player; the anonymous player's name by default. */
+  name?: string;
+  /** `"ru"` or `"en"`: the language of the window and the panel. The browser's language by default. */
+  lang?: string;
+  /** Why the game asks, for its own panel and for the log: `"review"`, `"ranked"`, whatever. */
+  reason?: string;
+  /** Anything that can be written as JSON: it comes back in `tgb.player.takeReturn()` after a same-tab sign-in, when the page has loaded again. */
+  keep?: unknown;
+}
+
+/** What is asked of whoever draws the sign-in (`"signin:open"`). */
+export interface SignInRequest {
+  /** The mode chosen: never `"auto"`. */
+  mode: Exclude<SignInMode, "auto">;
+  methods: SignInMethod[];
+  name: string | null;
+  lang: "ru" | "en";
+  reason: string | null;
+}
+
+/** How a sign-in ended (`"signin:close"`). */
+export type SignInResult =
+  | { ok: true; mode: SignInRequest["mode"]; player: PlayerProfile; claimedSeconds: number }
+  | { ok: false; mode: SignInRequest["mode"]; code: string; message: string };
+
+/** What a same-tab sign-in left for the page that loaded again (`tgb.player.takeReturn()`). */
+export interface SignInReturn {
+  ok: boolean;
+  /** The error code if it failed (`access_denied`, ...). */
+  code: string | null;
+  reason: string | null;
+  /** The `keep` the game gave to `signIn`. */
+  keep: unknown;
+}
+
+/** The anonymous player that signing in takes over (player-claim). */
+export interface AnonymousPlayer {
+  token: string;
+  name: string;
 }
 
 /** One sign-in attempt that is waiting for the person to come back. */
@@ -55,6 +119,8 @@ interface Pending {
   /** Where to put the person back after a same-tab return (the page with its query). */
   returnTo: string;
   mode: "popup" | "redirect";
+  reason?: string | null;
+  keep?: unknown;
 }
 
 /** What the returning page tells the tab that opened the window. */
@@ -114,7 +180,13 @@ const CLOSED_GRACE_MS = 1500;
 /** How long to wait for the person in the window. */
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 
-export class PlayerAuth extends Emitter<{ change: [PlayerProfile | null] }> {
+export interface PlayerAuthEvents extends Record<string, unknown[]> {
+  change: [PlayerProfile | null];
+  open: [SignInRequest];
+  close: [SignInResult];
+}
+
+export class PlayerAuth extends Emitter<PlayerAuthEvents> {
   private readonly http: Http;
   private readonly local: KeyValueStorage;
   private readonly gameId: string;
@@ -122,9 +194,24 @@ export class PlayerAuth extends Emitter<{ change: [PlayerProfile | null] }> {
   private session: Session | null;
   private refreshing: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private inline: { request: SignInRequest; promise: Promise<PlayerProfile>; resolve: (player: PlayerProfile) => void; reject: (error: TgbError) => void } | null = null;
+  private returned: SignInReturn | null = null;
+  private readonly anonymous: () => AnonymousPlayer | null;
+  /** Whether some page code draws the on-page panel: without it `auto` does not choose `inline`. */
+  private readonly hasInlineUi: () => boolean;
+  /** Whether signing in by email exists (the server side is not ready yet). */
+  emailAvailable = false;
 
-  constructor(http: Http, local: KeyValueStorage, gameId: string, page: Page | null = browserPage()) {
+  constructor(
+    http: Http,
+    local: KeyValueStorage,
+    gameId: string,
+    page: Page | null = browserPage(),
+    hooks: { anonymous?: () => AnonymousPlayer | null; hasInlineUi?: () => boolean } = {},
+  ) {
     super();
+    this.anonymous = hooks.anonymous ?? (() => null);
+    this.hasInlineUi = hooks.hasInlineUi ?? (() => this.hasListeners("open"));
     this.http = http;
     this.local = local;
     this.gameId = gameId;
@@ -143,16 +230,41 @@ export class PlayerAuth extends Emitter<{ change: [PlayerProfile | null] }> {
     return this.session?.access ?? null;
   }
 
+  /** The methods offered when the game does not choose. */
+  defaultMethods(): SignInMethod[] {
+    return this.emailAvailable ? ["passkey", "email"] : ["passkey"];
+  }
+
+  /** Whether the page is on the TGB origin: only then signing in can happen on the page. */
+  get onSiteOrigin(): boolean {
+    return this.page !== null && this.page.location.origin === new URL(this.http.baseUrl).origin;
+  }
+
   /**
-   * Open the TGB sign-in window and wait for the person. Resolves with the player;
-   * rejects with `sign_in_cancelled` if the window was closed, or `access_denied`
-   * if the person refused. If the browser blocks the window, the page itself goes
-   * to the sign-in and comes back: the promise never finishes then, but the page
-   * loads again signed in.
+   * Sign in and wait for the person. Resolves with the player; rejects with
+   * `sign_in_cancelled` (the window was closed, or `cancelSignIn()`) or `access_denied`
+   * (the person refused). In `window` mode, if the browser blocks the window, the page
+   * itself goes to the sign-in and comes back: the promise never finishes then, but
+   * the page loads again signed in (see `takeReturn()`).
+   *
+   * In `inline` mode nothing is drawn here: `"open"` is emitted and the promise waits for
+   * `finishInline()` (which `tgb.auth.passkey.login()` and the like call) or `cancelSignIn()`.
    */
-  async signIn(): Promise<PlayerProfile> {
+  async signIn(options: SignInOptions = {}): Promise<PlayerProfile> {
     const page = this.page;
     if (!page || !globalThis.crypto?.subtle) throw new TgbError("not_supported", "signing in works in a browser only");
+
+    const mode = this.resolveMode(options.mode ?? "auto");
+    const anonymous = this.anonymous();
+    const lang = normalizeLanguage(options.lang ?? page.language);
+    const request: SignInRequest = {
+      mode,
+      methods: (options.methods ?? this.defaultMethods()).filter((method, at, all) => all.indexOf(method) === at),
+      name: cleanName(options.name) ?? anonymous?.name ?? null,
+      lang,
+      reason: options.reason ?? null,
+    };
+    if (mode === "inline") return this.signInInline(request);
 
     const verifier = randomToken(32);
     const state = randomToken(16);
@@ -162,26 +274,120 @@ export class PlayerAuth extends Emitter<{ change: [PlayerProfile | null] }> {
       verifier,
       redirectUri,
       returnTo: page.location.pathname + page.location.search + page.location.hash,
-      mode: "popup",
+      mode: mode === "redirect" ? "redirect" : "popup",
+      reason: request.reason,
+      keep: options.keep,
     };
     const query = new URLSearchParams({
       client: this.gameId,
       redirect_uri: redirectUri,
       code_challenge: await challengeOf(verifier),
       state,
+      lang,
     });
-    const language = page.language.toLowerCase().startsWith("ru") ? "/ru" : "";
-    const url = `${this.http.baseUrl}${language}/authorize/?${query}`;
+    if (request.name) query.set("name", request.name);
+    const url = `${this.http.baseUrl}${lang === "ru" ? "/ru" : ""}/authorize/?${query}`;
 
+    this.emit("open", request);
     // Saved before the window opens: a window copies a tab's sessionStorage when it opens.
     this.writePending(pending);
-    const popup = page.openPopup(url);
+    const popup = mode === "window" ? page.openPopup(url) : null;
     if (!popup) {
       this.writePending({ ...pending, mode: "redirect" });
       page.navigate(url);
       return new Promise<PlayerProfile>(() => {});
     }
-    return this.waitForReturn(popup, state);
+    return this.closing(request, this.waitForReturn(popup, state));
+  }
+
+  /** `auto` becomes a real mode; a mode the page cannot use is an error. */
+  private resolveMode(requested: SignInMode): SignInRequest["mode"] {
+    if (requested === "inline") {
+      if (!this.onSiteOrigin) throw new TgbError("inline_not_allowed", "signing in on the page works for games on the TGB origin only: use mode \"window\"");
+      return "inline";
+    }
+    if (requested === "auto") return this.onSiteOrigin && this.hasInlineUi() ? "inline" : "window";
+    return requested;
+  }
+
+  /** Tell the game how the attempt ended, then pass the result on. */
+  private closing(request: SignInRequest, attempt: Promise<PlayerProfile>): Promise<PlayerProfile> {
+    return attempt.then(
+      (player) => {
+        this.emit("close", { ok: true, mode: request.mode, player, claimedSeconds: this.session?.claimedSeconds ?? 0 });
+        return player;
+      },
+      (error) => {
+        const failure = error instanceof TgbError ? error : new TgbError("sign_in_failed", String(error));
+        this.emit("close", { ok: false, mode: request.mode, code: failure.code, message: failure.message });
+        throw error;
+      },
+    );
+  }
+
+  private signInInline(request: SignInRequest): Promise<PlayerProfile> {
+    if (this.inline) return this.inline.promise;
+    let settle!: { resolve: (player: PlayerProfile) => void; reject: (error: TgbError) => void };
+    const promise = new Promise<PlayerProfile>((resolve, reject) => (settle = { resolve, reject }));
+    const opened = { request, promise: this.closing(request, promise), ...settle };
+    this.inline = opened;
+    // An error nobody waits for (the game uses the events) is not an unhandled rejection.
+    opened.promise.catch(() => {});
+    this.emit("open", request);
+    return opened.promise;
+  }
+
+  /** Whether an on-page sign-in is waiting for the person. */
+  get inlineOpen(): SignInRequest | null {
+    return this.inline?.request ?? null;
+  }
+
+  /** The person closed the panel: the waiting `signIn` rejects with `sign_in_cancelled`. `false` if none waits. */
+  cancelSignIn(): boolean {
+    const inline = this.inline;
+    if (!inline) return false;
+    this.inline = null;
+    inline.reject(new TgbError("sign_in_cancelled", "the sign-in was cancelled"));
+    return true;
+  }
+
+  /**
+   * On-page sign-in, the last step: the TGB site session (the cookie that passkey or email
+   * gave) is swapped for the game's tokens. Also the anonymous player is claimed.
+   * Works without `signIn()` too: a game that draws its own panel can call it directly.
+   */
+  async finishInline(): Promise<PlayerProfile> {
+    const anonymous = this.anonymous();
+    let answer: TokenAnswer & { claimed_seconds?: number };
+    try {
+      answer = await this.http.request("/v1/oauth/inline", {
+        method: "POST",
+        site: true,
+        hideBody: true,
+        body: { client: this.gameId, player_token: anonymous?.token },
+      });
+    } catch (error) {
+      // This game cannot sign in on the page at all: the waiting promise fails, the game may try the window.
+      if (error instanceof TgbError && ["inline_not_allowed", "wrong_site"].includes(error.code) && this.inline) {
+        const inline = this.inline;
+        this.inline = null;
+        inline.reject(error);
+      }
+      throw error;
+    }
+    const session = sessionFrom(answer);
+    this.adopt(session);
+    const inline = this.inline;
+    this.inline = null;
+    inline?.resolve(session.player);
+    return session.player;
+  }
+
+  /** After a same-tab sign-in: how it went and what the game asked to keep. Once: the next call gives `null`. */
+  takeReturn(): SignInReturn | null {
+    const value = this.returned;
+    this.returned = null;
+    return value;
   }
 
   /** Forget the sign-in on this device. Access stays listed in the account until the person revokes it there. */
@@ -227,15 +433,24 @@ export class PlayerAuth extends Emitter<{ change: [PlayerProfile | null] }> {
           code,
           code_verifier: pending.verifier,
           redirect_uri: pending.redirectUri,
+          player_token: this.anonymous()?.token,
         },
       });
       const session = sessionFrom(answer);
       this.adopt(session);
       channel?.post({ type: "signed-in", state, session } satisfies Signal);
+      if (pending.mode === "redirect") {
+        this.returned = { ok: true, code: null, reason: pending.reason ?? null, keep: pending.keep };
+        this.emit("close", { ok: true, mode: "redirect", player: session.player, claimedSeconds: session.claimedSeconds ?? 0 });
+      }
     } catch (caught) {
       const failure = caught instanceof TgbError ? caught : new TgbError("sign_in_failed", String(caught));
       channel?.post({ type: "failed", state, code: failure.code, message: failure.message } satisfies Signal);
-      if (pending.mode === "redirect" && failure.code !== "access_denied") console.warn("TGB: signing in failed:", failure.code, failure.message);
+      if (pending.mode === "redirect") {
+        this.returned = { ok: false, code: failure.code, reason: pending.reason ?? null, keep: pending.keep };
+        this.emit("close", { ok: false, mode: "redirect", code: failure.code, message: failure.message });
+        if (failure.code !== "access_denied") console.warn("TGB: signing in failed:", failure.code, failure.message);
+      }
     }
     if (pending.mode === "popup") page.closeWindow();
   }
@@ -380,13 +595,25 @@ export class PlayerAuth extends Emitter<{ change: [PlayerProfile | null] }> {
   }
 }
 
-function sessionFrom(answer: TokenAnswer): Session {
+function sessionFrom(answer: TokenAnswer & { claimed_seconds?: number }): Session {
   return {
+    claimedSeconds: answer.claimed_seconds,
     access: answer.access_token,
     refresh: answer.refresh_token,
     expiresAt: Date.now() + answer.expires_in * 1000,
     player: { id: answer.player.id, name: answer.player.name, avatar: answer.player.avatar_url ?? null },
   };
+}
+
+/** `"ru"` for Russian, `"en"` for everything else. */
+export function normalizeLanguage(language: string | undefined): "ru" | "en" {
+  return (language ?? "").toLowerCase().startsWith("ru") ? "ru" : "en";
+}
+
+/** A name for the account: trimmed, 32 characters at most; `null` if empty. */
+function cleanName(name: string | undefined): string | null {
+  const text = Array.from((name ?? "").trim().replace(/\s+/g, " ")).slice(0, 32).join("");
+  return text || null;
 }
 
 function refusal(error: string | null): TgbError {

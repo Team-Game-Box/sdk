@@ -95,7 +95,7 @@ test("a popup sign-in: the returning page swaps the code, the opening page gets 
 
   await withServer([{ body: answer() }], async (calls) => {
     const signingIn = auth.signIn();
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 40));
     const url = new URL(opener.opened[0]);
     assert.equal(url.origin + url.pathname, "https://tgb.test/authorize/");
     assert.equal(url.searchParams.get("client"), "g_1");
@@ -127,7 +127,7 @@ test("the sign-in page is Russian for a Russian browser", async () => {
   page.language = "ru-RU";
   const auth = newAuth(memory(), page);
   const signingIn = auth.signIn();
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(new URL(page.opened[0]).pathname, "/ru/authorize/");
   page.popup!.closed = true; // let the waiting end
   await assert.rejects(signingIn, { code: "sign_in_cancelled" });
@@ -138,7 +138,7 @@ test("without a popup the page goes to the sign-in and finishes in the same tab"
   const first = fakePage("?room=KQZT", bus(), false);
   const auth = newAuth(storage, first);
   void auth.signIn();
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(first.navigated.length, 1);
   const state = new URL(first.navigated[0]).searchParams.get("state")!;
 
@@ -156,7 +156,7 @@ test("a refusal reaches the opening page as access_denied", async () => {
   const channel = bus();
   const opener = fakePage("", channel);
   const signingIn = newAuth(storage, opener).signIn();
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 40));
   const state = new URL(opener.opened[0]).searchParams.get("state")!;
   await newAuth(storage, fakePage(`?error=access_denied&state=${state}`, channel)).finishReturn();
   await assert.rejects(signingIn, { code: "access_denied" });

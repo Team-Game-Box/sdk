@@ -12,6 +12,11 @@ export class Emitter<Events extends Record<string, unknown[]>> {
     return () => set.delete(handler);
   }
 
+  /** Whether anyone listens to the event. */
+  protected hasListeners<E extends keyof Events>(event: E): boolean {
+    return (this.handlers[event]?.size ?? 0) > 0;
+  }
+
   protected emit<E extends keyof Events>(event: E, ...args: Events[E]): void {
     for (const handler of this.handlers[event] ?? []) {
       try {

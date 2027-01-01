@@ -222,6 +222,7 @@ function fakeServer() {
     const answers: Record<string, [number, unknown]> = {
       "GET /v1/games/me": [200, { game: { id: "g_1", name: "Mafia", features: { rooms: "server" } } }],
       "POST /v1/players": [201, { player: { id: "p_me", name: "Ann" }, token: TOKEN }],
+      "GET /v1/players/me": [200, { id: "p_me", name: "Ann" }],
       "POST /v1/rooms": [201, snapshot],
     };
     const [status, body] = answers[`${method} ${path}`] ?? [404, { error: "nope" }];

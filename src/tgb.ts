@@ -13,7 +13,10 @@
 // reconnecting after the tab was in the background, and host changes.
 
 import { Presence } from "./presence.ts";
-import { PlayerAuth, type PlayerProfile } from "./signin.ts";
+import { Emitter } from "./events.ts";
+import { PlayerAuth, browserPage, type PlayerProfile, type SignInOptions, type SignInRequest, type SignInResult, type SignInReturn } from "./signin.ts";
+import { SiteAuth, type AuthApi } from "./site-auth.ts";
+import { issuedName } from "./names.ts";
 import { Http, TgbError, type RoomIdentity } from "./http.ts";
 import { Room, SCREEN_ID, type RoomSnapshot, type Visibility } from "./room.ts";
 import { Rooms } from "./public-rooms.ts";
@@ -31,7 +34,9 @@ export { roomCodeFromLink } from "./join-link.ts";
 export { GameStorage, Collection, type StoredDocument, type FindQuery, type FieldCondition } from "./storage.ts";
 export { Leaderboards, Leaderboard, type LeaderboardEntry, type SubmitResult, type TopOptions } from "./leaderboards.ts";
 export type { TrafficEvent, TrafficObserver } from "./traffic.ts";
-export type { PlayerProfile } from "./signin.ts";
+export type { PlayerProfile, SignInMode, SignInMethod, SignInOptions, SignInRequest, SignInResult, SignInReturn } from "./signin.ts";
+export type { AuthApi, PasskeyApi, EmailApi, SiteAccount, WebAuthn } from "./site-auth.ts";
+export { issuedName } from "./names.ts";
 export { applyMergePatch, createMergePatch, type Json } from "./merge-patch.ts";
 
 export const DEFAULT_URL = "https://tgb.kovalev.app";
@@ -56,6 +61,15 @@ export interface ConnectOptions {
    * for games without rooms. A hidden browser tab sends nothing.
    */
   presence?: boolean;
+  /**
+   * An anonymous player with an issued name ("Brave Fox 4821") is made when the game connects,
+   * so a person plays at once, with play time counted, and signing in later takes that player
+   * over (`true` by default). `false`: no player until the game calls `tgb.player(name)` (or
+   * `signIn`), for a game that asks the name itself.
+   */
+  autoName?: boolean;
+  /** `"ru"` or `"en"`: the language of issued names and of the sign-in. The browser's language by default. */
+  lang?: string;
 }
 
 /** Key-value storage, like localStorage. */
@@ -94,6 +108,32 @@ export interface PlayerInfo {
   name: string;
 }
 
+/** Who plays now, as `"player:change"` says it. `null`: nobody (signed out and the game has no anonymous player). */
+export interface PlayerState extends PlayerInfo {
+  avatar: string | null;
+  /** Signed in with a TGB account, or anonymous. */
+  signedIn: boolean;
+}
+
+/** The events of `tgb.on(...)`. */
+export interface TgbEvents extends Record<string, unknown[]> {
+  /** The player changed: signed in, signed out, renamed, or the anonymous player was made. */
+  "player:change": [PlayerState | null];
+  /** A sign-in starts. In `inline` mode somebody has to draw the panel (the game, or the UI kit); see `SignInRequest`. */
+  "signin:open": [SignInRequest];
+  /** A sign-in ended: signed in, cancelled or failed. */
+  "signin:close": [SignInResult];
+}
+
+class Bus extends Emitter<TgbEvents> {
+  fire<E extends keyof TgbEvents>(event: E, ...args: TgbEvents[E]): void {
+    this.emit(event, ...args);
+  }
+  has(event: keyof TgbEvents): boolean {
+    return this.hasListeners(event);
+  }
+}
+
 /**
  * `tgb.player`: call it with a name to get an anonymous player, or use it to sign in
  * with a TGB account. Before the person signs in everything works as it always did.
@@ -110,16 +150,35 @@ export interface PlayerApi {
   /** Whether the person is signed in with a TGB account. */
   readonly signedIn: boolean;
   /**
-   * Open the TGB sign-in window (a popup, or this tab if the browser blocks popups)
-   * and wait. The person signs in with any method or plays as a guest, then agrees
-   * the first time. Rejects with `sign_in_cancelled` (the window was closed) or
-   * `access_denied` (the person refused). The game's site must be in the game's
-   * `allowed_origins`. The sign-in is remembered and renewed by the SDK.
+   * Sign in with a TGB account and wait. The anonymous player's play time and
+   * the name go to the account. `options` (all optional):
+   *
+   * - `mode`: `"auto"` (default), `"inline"` (on the page: a game on the TGB origin; the panel is
+   *   drawn by whoever listens to `"signin:open"`, using `tgb.auth`), `"window"` (the TGB window;
+   *   the same tab if the browser blocks it), `"redirect"` (the same tab at once).
+   * - `methods`: what to offer, `["passkey", "email"]`; email is not available yet.
+   * - `name`: the name for a new account; the anonymous player's by default.
+   * - `lang`, `reason`, `keep`: see `SignInOptions`.
+   *
+   * Rejects with `sign_in_cancelled` or `access_denied`. A window needs the game's site in the
+   * game's `allowed_origins`. The sign-in is remembered and renewed by the SDK.
    */
-  signIn(): Promise<PlayerProfile>;
+  signIn(options?: SignInOptions): Promise<PlayerProfile>;
+  /** Close the on-page sign-in that waits: its `signIn` rejects with `sign_in_cancelled`. `false` if none waits. */
+  cancelSignIn(): boolean;
+  /**
+   * Change the player's name. An anonymous player's name changes on the server (needs `PATCH /v1/players/me`,
+   * else `not_supported`); a signed-in player's, in the TGB account, on the TGB origin only (elsewhere
+   * pass `name` to `signIn`). 1–30 characters for an anonymous player, 2–32 for an account.
+   */
+  rename(name: string): Promise<PlayerState>;
+  /** After a sign-in in the same tab and the page loading again: how it went and what `signIn({ keep })` kept. Once. */
+  takeReturn(): SignInReturn | null;
   /** Forget the sign-in on this device. The person can revoke the game's access in their TGB account. */
   signOut(): void;
-  /** Subscribe to `"change"`: the player who signed in, or `null` after signing out. Returns a function that unsubscribes. */
+  /** Whether the player is anonymous (has a name from the game or an issued one, no account). */
+  readonly anonymous: boolean;
+  /** Subscribe to `"change"`: the player who signed in, or `null` after signing out. Returns a function that unsubscribes. (`tgb.on("player:change")` also tells about names and anonymous players.) */
   on(event: "change", handler: (player: PlayerProfile | null) => void): () => void;
 }
 
@@ -170,6 +229,8 @@ interface StoredScreenRoom {
 
 interface StoredPlayer extends PlayerInfo {
   token: string;
+  /** The name was issued by the SDK (`autoName`), not chosen by the game or the person: the game's own name replaces it. */
+  auto?: boolean;
 }
 
 export class TGB {
@@ -187,21 +248,39 @@ export class TGB {
   private readonly local: KeyValueStorage;
   private me: StoredPlayer | null;
   private readonly presence: Presence | null;
-  private readonly auth: PlayerAuth;
+  private readonly signin: PlayerAuth;
+  private readonly bus = new Bus();
+  private readonly lang: string;
+  private readonly autoName: boolean;
+  /** `tgb.auth`: passkeys and email on the page, for the `inline` sign-in and for a panel of the game's own. */
+  readonly auth: AuthApi;
 
-  private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number, presence = true) {
+  private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number, presence = true, options: { autoName?: boolean; lang?: string } = {}) {
     this.http = http;
     this.maxMessageKb = maxMessageKb;
     this.game = game;
     this.local = local;
     this.storage = new GameStorage(http);
-    this.auth = new PlayerAuth(http, local, game.id);
+    this.lang = options.lang ?? browserPage()?.language ?? "en";
+    this.autoName = options.autoName !== false;
+    this.signin = new PlayerAuth(http, local, game.id, browserPage(), {
+      anonymous: () => (this.me ? { token: this.me.token, name: this.me.name } : null),
+      hasInlineUi: () => this.bus.has("signin:open"),
+    });
+    this.auth = new SiteAuth(http, this.signin, undefined, () => this.me?.name ?? null);
     this.leaderboards = new Leaderboards(http, () => this.requirePlayer().token);
     this.rooms = new Rooms(http);
     this.me = readJson<StoredPlayer>(local, this.storageKey("player"));
     this.presence = presence ? new Presence(http) : null;
     this.player = this.createPlayerApi();
-    this.auth.on("change", () => this.followSignIn());
+    this.signin.on("change", () => this.onSignInChange());
+    this.signin.on("open", (request) => this.bus.fire("signin:open", request));
+    this.signin.on("close", (result) => this.bus.fire("signin:close", result));
+  }
+
+  /** Subscribe to `"player:change"`, `"signin:open"` and `"signin:close"`. Returns a function that unsubscribes. */
+  on<E extends keyof TgbEvents>(event: E, handler: (...args: TgbEvents[E]) => void): () => void {
+    return this.bus.on(event, handler);
   }
 
   /** Connect to TGB: check the key and read the game settings. */
@@ -237,11 +316,12 @@ export class TGB {
           }
         : null,
     };
-    const tgb = new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb, options.presence !== false);
+    const tgb = new TGB(http, game, inStudio ? studio.storage(storage) : storage, answer.game.limits?.max_message_kb, options.presence !== false, options);
     // Back from the TGB sign-in page, or signed in last time?
-    await tgb.auth.finishReturn();
-    await tgb.auth.restore();
-    if (tgb.auth.profile) tgb.followSignIn();
+    await tgb.signin.finishReturn();
+    await tgb.signin.restore();
+    if (tgb.signin.profile) tgb.followSignIn();
+    else if (tgb.autoName) await tgb.issueAnonymous();
     // Someone watches: the game also gets objects that report its calls.
     return traffic.active ? observe(tgb, "tgb", traffic) : tgb;
   }
@@ -255,6 +335,8 @@ export class TGB {
   /**
    * An anonymous player. If this browser already has a player with this name and
    * the server remembers them, returns that player; otherwise creates a new one.
+   * A player whose name the SDK issued (`autoName`) takes the game's name instead, and
+   * keeps the play time: the name is changed, not the player (if the server can).
    */
   private async anonymousPlayer(name: string): Promise<PlayerInfo> {
     const signedIn = this.signedInPlayer();
@@ -265,6 +347,14 @@ export class TGB {
         if (known.name === name.trim() || !name.trim()) {
           this.presence?.start(this.me.token);
           return known;
+        }
+        if (this.me.auto) {
+          try {
+            return await this.renameAnonymous(name);
+          } catch (error) {
+            if (!(error instanceof TgbError) || !["not_supported", "bad_player_name"].includes(error.code)) throw error;
+            // The server cannot rename yet: a new player with this name (the issued one had little time).
+          }
         }
       } catch (error) {
         if (!(error instanceof TgbError) || error.code !== "unknown_player") throw error;
@@ -277,20 +367,106 @@ export class TGB {
   async newPlayer(name: string): Promise<PlayerInfo> {
     const signedIn = this.signedInPlayer();
     if (signedIn) return { id: signedIn.id, name: signedIn.name };
+    return this.createAnonymous(name, false);
+  }
+
+  private async createAnonymous(name: string, auto: boolean): Promise<PlayerInfo> {
     const created = await this.http.request<{ player: PlayerInfo; token: string }>("/v1/players", {
       method: "POST",
       body: { name },
     });
-    this.me = { ...created.player, token: created.token };
+    this.me = { ...created.player, token: created.token, auto: auto || undefined };
     writeJson(this.local, this.storageKey("player"), this.me);
     this.presence?.start(created.token);
+    this.announcePlayer();
     return created.player;
+  }
+
+  /**
+   * The anonymous player with an issued name (`autoName`): from last time if the server
+   * remembers them, a new one otherwise. A server that says no (the game has no player scope,
+   * no network) leaves the game without a player, as before; the game's own `tgb.player(name)` still works.
+   */
+  private async issueAnonymous(): Promise<void> {
+    try {
+      if (this.me) {
+        try {
+          await this.http.request("/v1/players/me", { playerToken: this.me.token });
+          this.presence?.start(this.me.token);
+          return;
+        } catch (error) {
+          if (!(error instanceof TgbError) || error.code !== "unknown_player") return;
+          this.me = null;
+          this.local.removeItem(this.storageKey("player"));
+        }
+      }
+      await this.createAnonymous(issuedName(this.lang), true);
+    } catch {
+      // No player is not a reason to fail connecting.
+    }
+  }
+
+  private async renameAnonymous(name: string): Promise<PlayerInfo> {
+    const me = this.me;
+    if (!me) throw new TgbError("no_player", "there is no player to rename");
+    const clean = name.trim();
+    if (Array.from(clean).length < 1 || Array.from(clean).length > 30) throw new TgbError("bad_player_name", "a player name is 1 to 30 characters");
+    try {
+      const renamed = await this.http.request<PlayerInfo>("/v1/players/me", { method: "PATCH", playerToken: me.token, body: { name: clean } });
+      this.me = { ...me, name: renamed.name ?? clean, auto: undefined };
+    } catch (error) {
+      if (error instanceof TgbError && [404, 405].includes(error.status) && error.code !== "unknown_player") {
+        throw new TgbError("not_supported", "this server cannot rename an anonymous player");
+      }
+      throw error;
+    }
+    writeJson(this.local, this.storageKey("player"), this.me);
+    this.announcePlayer();
+    return { id: this.me.id, name: this.me.name };
+  }
+
+  /** `tgb.player.rename`. */
+  private async rename(name: string): Promise<PlayerState> {
+    const signedIn = this.signedInPlayer();
+    if (signedIn) {
+      if (!this.signin.onSiteOrigin) throw new TgbError("not_supported", "an account is renamed on the TGB origin only; pass the name to signIn instead");
+      await this.http.request("/v1/accounts/me", { method: "PATCH", site: true, body: { name } });
+      await this.signin.restore(); // the game's player has the account's name
+    } else {
+      await this.renameAnonymous(name);
+    }
+    const state = this.playerState();
+    if (!state) throw new TgbError("no_player", "there is no player");
+    return state;
+  }
+
+  /** Who plays now, for the events. */
+  private playerState(): PlayerState | null {
+    const signedIn = this.signedInPlayer();
+    if (signedIn) return { id: signedIn.id, name: signedIn.name, avatar: signedIn.avatar, signedIn: true };
+    return this.me ? { id: this.me.id, name: this.me.name, avatar: null, signedIn: false } : null;
+  }
+
+  private announcePlayer(): void {
+    this.bus.fire("player:change", this.playerState());
+  }
+
+  /** The sign-in changed: the anonymous player is taken over (or gone) and the signed-in one plays; or the other way round. */
+  private onSignInChange(): void {
+    if (this.signin.profile && this.me) {
+      // The server has moved the anonymous player to the account (or did not take the token): either way this token is of no use.
+      this.me = null;
+      this.local.removeItem(this.storageKey("player"));
+    }
+    this.followSignIn();
+    this.announcePlayer();
+    if (!this.signin.profile && !this.me && this.autoName) void this.issueAnonymous();
   }
 
   /** Create a room. I am its host. */
   async createRoom(options: CreateRoomOptions = {}): Promise<Room> {
     this.requireSupportedRooms();
-    await this.auth.ensureFresh();
+    await this.signin.ensureFresh();
     const me = this.requirePlayer();
     const snapshot = await this.http.request<RoomSnapshot>("/v1/rooms", {
       method: "POST",
@@ -345,7 +521,7 @@ export class TGB {
   /** Join a room by its code (or come back to it after a page reload). */
   async joinRoom(code: string): Promise<Room> {
     this.requireSupportedRooms();
-    await this.auth.ensureFresh();
+    await this.signin.ensureFresh();
     const me = this.requirePlayer();
     const snapshot = await this.http.request<RoomSnapshot>(`/v1/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`, {
       method: "POST",
@@ -426,8 +602,8 @@ export class TGB {
   }
 
   private signedInPlayer(): (StoredPlayer & { avatar: string | null }) | null {
-    const profile = this.auth.profile;
-    const token = this.auth.token;
+    const profile = this.signin.profile;
+    const token = this.signin.token;
     return profile && token ? { ...profile, token } : null;
   }
 
@@ -439,16 +615,20 @@ export class TGB {
       id: read(() => this.current()?.id ?? null),
       name: read(() => this.current()?.name ?? null),
       avatar: read(() => this.signedInPlayer()?.avatar ?? null),
-      signedIn: read(() => this.auth.profile !== null),
-      signIn: { value: () => this.auth.signIn(), enumerable: true },
-      signOut: { value: () => this.auth.signOut(), enumerable: true },
-      on: { value: (event: "change", handler: (player: PlayerProfile | null) => void) => this.auth.on(event, handler), enumerable: true },
+      signedIn: read(() => this.signin.profile !== null),
+      anonymous: read(() => this.signin.profile === null && this.me !== null),
+      signIn: { value: (options?: SignInOptions) => this.signin.signIn({ lang: this.lang, ...options }), enumerable: true },
+      cancelSignIn: { value: () => this.signin.cancelSignIn(), enumerable: true },
+      rename: { value: (name: string) => this.rename(name), enumerable: true },
+      takeReturn: { value: () => this.signin.takeReturn(), enumerable: true },
+      signOut: { value: () => this.signin.signOut(), enumerable: true },
+      on: { value: (event: "change", handler: (player: PlayerProfile | null) => void) => this.signin.on(event, handler), enumerable: true },
     }) as unknown as PlayerApi;
   }
 
   /** Signed in or out: the presence signal goes on for the player who is current now. */
   private followSignIn(): void {
-    if (this.auth.profile) this.presence?.start(() => this.auth.token);
+    if (this.signin.profile) this.presence?.start(() => this.signin.token);
     else if (this.me) this.presence?.start(this.me.token);
     else this.presence?.stop();
   }
