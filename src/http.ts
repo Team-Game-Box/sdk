@@ -29,6 +29,8 @@ export interface RequestOptions {
    * It works on a page of the TGB origin only (on-page sign-in, ADR 012).
    */
   site?: boolean;
+  /** Use this token as the `Authorization` bearer instead of the game key (a signed-in player's token, for a status that needs no key). */
+  bearer?: string;
 }
 
 /** Who connects to a room: a player or the room's screen. The token proves it. */
@@ -47,7 +49,7 @@ export class Http {
   }
 
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const headers: Record<string, string> = options.site ? {} : { authorization: `Bearer ${this.key}` };
+    const headers: Record<string, string> = options.site ? {} : { authorization: `Bearer ${options.bearer ?? this.key}` };
     if (options.body !== undefined) headers["content-type"] = "application/json";
     if (options.playerToken) headers["x-player-token"] = options.playerToken;
     if (options.screenToken) headers["x-screen-token"] = options.screenToken;

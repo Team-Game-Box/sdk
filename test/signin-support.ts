@@ -27,10 +27,17 @@ export interface FakePage extends Page {
   replaced: string[];
   closed: number;
   popup: { closed: boolean } | null;
+  /** The widget windows opened, with whether as an overlay. */
+  widgets: { url: string; overlay: boolean; closed: boolean; close(): void }[];
+  /** Let the next `openWidget` fail (the browser blocked it). */
+  blockWidget: boolean;
+  /** Send a message to whoever listens, as another window would. */
+  message(data: unknown, origin: string): void;
 }
 
 export function fakePage(options: { origin?: string; search?: string; channel?: ReturnType<typeof bus>; allowPopup?: boolean; language?: string } = {}): FakePage {
   const channel = options.channel ?? bus();
+  const listeners = new Set<(data: unknown, origin: string) => void>();
   const page: FakePage = {
     location: { origin: options.origin ?? "https://game.test", pathname: "/play/", search: options.search ?? "", hash: "" },
     language: options.language ?? "en-US",
@@ -47,6 +54,19 @@ export function fakePage(options: { origin?: string; search?: string; channel?: 
     replaceUrl: (url) => void page.replaced.push(url),
     closeWindow: () => void page.closed++,
     channel: () => channel(),
+    widgets: [],
+    blockWidget: false,
+    openWidget(url, overlay) {
+      if (page.blockWidget) return null;
+      const widget = { url, overlay, closed: false, close: () => void (widget.closed = true) };
+      page.widgets.push(widget);
+      return widget;
+    },
+    onMessage(handler) {
+      listeners.add(handler);
+      return () => void listeners.delete(handler);
+    },
+    message: (data, origin) => listeners.forEach((listener) => listener(data, origin)),
   };
   return page;
 }

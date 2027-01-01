@@ -10,6 +10,7 @@ import { Room } from "./room.ts";
 import { ExplorePublic, Rooms } from "./public-rooms.ts";
 import { Collection, GameStorage } from "./storage.ts";
 import { Leaderboard, Leaderboards } from "./leaderboards.ts";
+import { Review } from "./review.ts";
 import { Traffic, safeValue } from "./traffic.ts";
 
 /** Methods that are not "actions": subscribing and what a Promise or JSON asks of an object. */
@@ -26,6 +27,7 @@ function labelOf(value: unknown): string | null {
   if (value instanceof Collection) return "collection";
   if (value instanceof Leaderboards) return "leaderboards";
   if (value instanceof Leaderboard) return "board";
+  if (value instanceof Review) return "review";
   return null;
 }
 

@@ -63,6 +63,19 @@ tgb.player.signOut();                                  // forget it on this devi
 
 You choose when to ask and how: `signIn({ mode: "inline" | "window" | "redirect" | "auto", methods, name, lang, reason, keep })`. On the TGB origin, `mode: "inline"` draws nothing itself: listen to `tgb.on("signin:open", ...)`, show your panel and call `tgb.auth.passkey.login()` / `.register()`. Without a listener, `auto` uses the TGB window. `redirect` goes through the same tab; give `keep` what the page must get back and read it with `tgb.player.takeReturn()`. `tgb.player(name)` still works for games that ask the name themselves (`connect({ autoName: false })`).
 
+### Asking for a rating (optional)
+
+The game decides when to ask: there are no timers and no automatic requests. The rating and the text are written **only by the TGB widget** (a page of the TGB origin, in a window; an overlay on the TGB origin), so a game cannot rate itself: the game sees the outcome (`rated` or `closed`) and never the rating or the text. A game in beta gets feedback instead of a review, the same methods.
+
+```ts
+const status = await tgb.review.status();  // { canReview, reason, playSeconds, requiredSeconds, hasReview, kind: "review" | "feedback", ... }
+const outcome = await tgb.review.suggest(); // on the results screen: opens the widget if it makes sense, else { shown: false, reason }
+rateButton.onclick = () => tgb.review.open(); // the game's own "Rate" button: signs in first if needed
+tgb.on("review:sent", ({ result }) => thank(result === "rated"));
+```
+
+`suggest()` opens nothing (and never throws) if the person cannot rate yet (`not_enough_play_time`), already did (`already_reviewed`), closed the widget earlier in this session (`declined`), or is not signed in (`not_signed_in`: pass `{ signIn: true }` to sign in first). Draw your own card or button from `status()`; the form is always TGB's. Call `open()` from a tap: a browser may block a window that a timer or a promise opens.
+
 What the SDK guarantees, how to come back after a reload, shared screens, security, and every method, event and error: [tgb.kovalev.app/docs/sdk](https://tgb.kovalev.app/docs/sdk/).
 
 ## Development

@@ -15,6 +15,7 @@
 import { Presence } from "./presence.ts";
 import { Emitter } from "./events.ts";
 import { PlayerAuth, browserPage, type PlayerProfile, type SignInOptions, type SignInRequest, type SignInResult, type SignInReturn } from "./signin.ts";
+import { Review, type ReviewApi, type ReviewEvents } from "./review.ts";
 import { SiteAuth, type AuthApi } from "./site-auth.ts";
 import { issuedName } from "./names.ts";
 import { Http, TgbError, type RoomIdentity } from "./http.ts";
@@ -36,6 +37,7 @@ export { Leaderboards, Leaderboard, type LeaderboardEntry, type SubmitResult, ty
 export type { TrafficEvent, TrafficObserver } from "./traffic.ts";
 export type { PlayerProfile, SignInMode, SignInMethod, SignInOptions, SignInRequest, SignInResult, SignInReturn } from "./signin.ts";
 export type { AuthApi, PasskeyApi, EmailApi, SiteAccount, WebAuthn } from "./site-auth.ts";
+export type { ReviewApi, ReviewStatus, ReviewOutcome, ReviewOpenOptions, ReviewReason, ReviewResult, ReviewKind } from "./review.ts";
 export { issuedName } from "./names.ts";
 export { applyMergePatch, createMergePatch, type Json } from "./merge-patch.ts";
 
@@ -123,6 +125,10 @@ export interface TgbEvents extends Record<string, unknown[]> {
   "signin:open": [SignInRequest];
   /** A sign-in ended: signed in, cancelled or failed. */
   "signin:close": [SignInResult];
+  /** The status of rating was read (`tgb.review`). */
+  "review:status": ReviewEvents["review:status"];
+  /** The TGB rating widget ended: `rated` or `closed`, no rating and no text. */
+  "review:sent": ReviewEvents["review:sent"];
 }
 
 class Bus extends Emitter<TgbEvents> {
@@ -243,6 +249,8 @@ export class TGB {
   readonly rooms: Rooms;
   /** The player: `tgb.player(name)`, `tgb.player.signIn()`, `tgb.player.name`. See `PlayerApi`. */
   readonly player: PlayerApi;
+  /** Asking for a rating: `status()`, `suggest()`, `open()`. The rating is written by the TGB widget only. See `ReviewApi`. */
+  readonly review: ReviewApi;
   private readonly http: Http;
   private readonly maxMessageKb: number | undefined;
   private readonly local: KeyValueStorage;
@@ -268,6 +276,16 @@ export class TGB {
       hasInlineUi: () => this.bus.has("signin:open"),
     });
     this.auth = new SiteAuth(http, this.signin, undefined, () => this.me?.name ?? null);
+    this.review = new Review({
+      http,
+      gameId: game.id,
+      page: browserPage(),
+      lang: () => this.lang,
+      token: () => this.signin.token,
+      ensureFresh: () => this.signin.ensureFresh(),
+      signIn: (signInOptions) => this.signin.signIn(signInOptions),
+      fire: (event, ...args) => this.bus.fire(event, ...args),
+    });
     this.leaderboards = new Leaderboards(http, () => this.requirePlayer().token);
     this.rooms = new Rooms(http);
     this.me = readJson<StoredPlayer>(local, this.storageKey("player"));

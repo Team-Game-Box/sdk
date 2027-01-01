@@ -147,6 +147,10 @@ export interface Page {
   replaceUrl(url: string): void;
   closeWindow(): void;
   channel(name: string): Channel | null;
+  /** Open the TGB rating widget: an overlay with a frame (`overlay`: the game is on the TGB origin) or a window. `null` if the browser did not allow it. */
+  openWidget(url: string, overlay: boolean): { readonly closed: boolean; close(): void } | null;
+  /** Hear `postMessage` from other windows and frames, with the sender's origin. Returns a function that stops listening. */
+  onMessage(handler: (data: unknown, origin: string) => void): () => void;
 }
 
 /** The real browser, or `null` outside one (Node, a worker). */
@@ -168,7 +172,41 @@ export function browserPage(): Page | null {
         close: () => channel.close(),
       };
     },
+    openWidget: (url, overlay) => (overlay ? overlayFrame(url) : popupWindow(url)),
+    onMessage: (handler) => {
+      const listener = (event: MessageEvent) => handler(event.data, event.origin);
+      window.addEventListener("message", listener);
+      return () => window.removeEventListener("message", listener);
+    },
   };
+}
+
+function popupWindow(url: string): { readonly closed: boolean; close(): void } | null {
+  const win = window.open(url, "tgb-review", "popup=yes,width=480,height=720");
+  return win && { get closed() { return win.closed; }, close: () => win.close() };
+}
+
+/** The widget in a frame over the page (the game is on the TGB origin, so the frame has the person's TGB cookie). Escape or a tap outside closes it. */
+function overlayFrame(url: string): { readonly closed: boolean; close(): void } {
+  const backdrop = document.createElement("div");
+  backdrop.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.5)";
+  const frame = document.createElement("iframe");
+  frame.src = url;
+  frame.title = "TGB";
+  frame.style.cssText = "width:min(480px,100%);height:min(720px,100%);border:0;border-radius:12px;background:#fff";
+  backdrop.append(frame);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKey);
+    backdrop.remove();
+  };
+  const onKey = (event: KeyboardEvent) => event.key === "Escape" && close();
+  backdrop.addEventListener("click", (event) => event.target === backdrop && close());
+  document.addEventListener("keydown", onKey);
+  document.body.append(backdrop);
+  return { get closed() { return closed; }, close };
 }
 
 /** Refresh the access token this long before it ends. */

@@ -11,6 +11,7 @@
   - `tgb.player.rename(name)`: an anonymous player's name changes on the server (needs `PATCH /v1/players/me`, otherwise `not_supported`); an account is renamed on the TGB origin.
   - `tgb.player.signOut()` forgets the sign-in on this device and the person gets a new anonymous player.
   - `tgb.player.on("change")` stays. The game's site must be in the game's `allowed_origins` for the window and the same-tab way.
+- **Asking for a rating: `tgb.review`.** `status()` (may the person rate: `canReview`, `reason`, `playSeconds`, `requiredSeconds`, `hasReview`, `kind`; read by the signed-in player's token, no rating or text in it), `suggest()` (opens the TGB widget only if it makes sense; otherwise `{ shown: false, reason }`; never throws, does not sign in unless `{ signIn: true }`) and `open()` (the game's own button; signs in first). Events `tgb.on("review:status" | "review:sent")`. **The game cannot send a rating or a text:** only the TGB widget (a window, or an overlay on the TGB origin) writes, the game hears `rated` or `closed`. No timers, no automatic requests; after the person closes the widget `suggest()` does not ask again in this session (`declined`). A game in beta gets `kind: "feedback"` with the same methods.
 - **Removed:** `tgb.createLinkCode()` and the `LinkCode` type. The platform no longer links by code: the person signs in with `tgb.player.signIn()` instead.
 
 ## 0.6.0 (2026-12-30)
