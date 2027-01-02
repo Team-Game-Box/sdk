@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Быстрый палец (demo)</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #f6f3ee; color: #222; }
+  body.dark { background: #16161a; color: #eee; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid #0002; }
+  main { max-width: 520px; margin: 0 auto; padding: 20px 16px; }
+  .card { background: #fff8; border: 1px solid #0002; border-radius: 12px; padding: 14px; margin: 12px 0; }
+  .dark .card { background: #fff1; }
+  button { font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid #0003; background: #e8590c; color: #fff; }
+  #log { font-size: 13px; opacity: .7; white-space: pre-wrap; }
+  /* The game's own CSS must not reach into the kit (Shadow DOM): this rule would break a naked button. */
+  button, input { text-transform: uppercase; letter-spacing: 4px; }
+</style>
+</head>
+<body>
+<header><b>Быстрый палец</b><span id="who">…</span></header>
+<main>
+  <div class="card"><b>Партия окончена</b><div>1. Аня 3 · 2. Вы 2 · 3. Дима 0</div></div>
+  <button id="save">Save name</button>
+  <button id="rate">Rate</button>
+  <div class="card" id="log"></div>
+</main>
+<script type="module">
+  const q = new URLSearchParams(location.search);
+  const sdkMod = await import("/sdk/tgb.js");
+  const ui = q.get("ui") === "off" ? false : { theme: q.get("theme") ?? "auto", style: q.get("style") ?? "auto", ...(q.get("container") ? { container: document.querySelector(q.get("container")) } : {}) };
+  if (q.get("theme") === "dark") document.body.classList.add("dark");
+  const tgb = await sdkMod.TGB.connect({ key: "tgb_pk_demo", url: location.origin, lang: q.get("lang") ?? "en", ui });
+  window.tgb = tgb;
+  const log = (line) => (document.querySelector("#log").textContent += line + "\n");
+  const who = () => (document.querySelector("#who").textContent = tgb.player.name + (tgb.player.signedIn ? " ✓" : ""));
+  who();
+  tgb.on("player:change", who);
+  tgb.on("signin:close", (r) => log("signin:close " + JSON.stringify(r.ok ? { ok: true, name: r.player.name, claimed: r.claimedSeconds } : r)));
+  document.querySelector("#save").onclick = () => tgb.player.signIn({ reason: "save" }).catch((e) => log("signIn failed: " + e.code));
+  document.querySelector("#rate").onclick = () => tgb.player.signIn({ reason: "review" }).catch((e) => log("signIn failed: " + e.code));
+  window.ready = true;
+</script>
+</body>
+</html>

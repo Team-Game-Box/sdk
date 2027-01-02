@@ -15,6 +15,7 @@
 import { Presence } from "./presence.ts";
 import { Emitter } from "./events.ts";
 import { PlayerAuth, browserPage, type PlayerProfile, type SignInOptions, type SignInRequest, type SignInResult, type SignInReturn } from "./signin.ts";
+import { UiKit, type UiApi, type UiOptions } from "./ui/kit.ts";
 import { Review, type ReviewApi, type ReviewEvents } from "./review.ts";
 import { SiteAuth, type AuthApi } from "./site-auth.ts";
 import { issuedName } from "./names.ts";
@@ -38,6 +39,9 @@ export type { TrafficEvent, TrafficObserver } from "./traffic.ts";
 export type { PlayerProfile, SignInMode, SignInMethod, SignInOptions, SignInRequest, SignInResult, SignInReturn } from "./signin.ts";
 export type { AuthApi, PasskeyApi, EmailApi, SiteAccount, WebAuthn } from "./site-auth.ts";
 export type { ReviewApi, ReviewStatus, ReviewOutcome, ReviewOpenOptions, ReviewReason, ReviewResult, ReviewKind } from "./review.ts";
+export type { UiApi, UiOptions, WidgetMode } from "./ui/kit.ts";
+export type { UiLook, ThemeOption, PanelStyle } from "./ui/host.ts";
+export type { UiStrings, StringOverrides, UiLang } from "./ui/strings.ts";
 export { issuedName } from "./names.ts";
 export { applyMergePatch, createMergePatch, type Json } from "./merge-patch.ts";
 
@@ -251,6 +255,8 @@ export class TGB {
   readonly player: PlayerApi;
   /** Asking for a rating: `status()`, `suggest()`, `open()`. The rating is written by the TGB widget only. See `ReviewApi`. */
   readonly review: ReviewApi;
+  /** The built-in interface: `tgb.ui.configure({ theme })`, `tgb.ui.destroy()`. See `UiApi`. */
+  readonly ui: UiApi;
   private readonly http: Http;
   private readonly maxMessageKb: number | undefined;
   private readonly local: KeyValueStorage;
@@ -263,7 +269,7 @@ export class TGB {
   /** `tgb.auth`: passkeys and email on the page, for the `inline` sign-in and for a panel of the game's own. */
   readonly auth: AuthApi;
 
-  private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number, presence = true, options: { autoName?: boolean; lang?: string } = {}) {
+  private constructor(http: Http, game: GameInfo, local: KeyValueStorage, maxMessageKb?: number, presence = true, options: { autoName?: boolean; lang?: string; ui?: UiOptions | false } = {}) {
     this.http = http;
     this.maxMessageKb = maxMessageKb;
     this.game = game;
@@ -276,6 +282,7 @@ export class TGB {
       hasInlineUi: () => this.bus.has("signin:open"),
     });
     this.auth = new SiteAuth(http, this.signin, undefined, () => this.me?.name ?? null);
+    this.ui = new UiKit({ auth: this.auth, on: (event: any, handler: any) => this.bus.on(event, handler), lang: this.lang }, options.ui);
     this.review = new Review({
       http,
       gameId: game.id,
