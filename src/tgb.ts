@@ -282,7 +282,14 @@ export class TGB {
       hasInlineUi: () => this.bus.has("signin:open"),
     });
     this.auth = new SiteAuth(http, this.signin, undefined, () => this.me?.name ?? null);
-    this.ui = new UiKit({ auth: this.auth, on: (event: any, handler: any) => this.bus.on(event, handler), lang: this.lang }, options.ui);
+    this.ui = new UiKit({ auth: this.auth, on: (event: any, handler: any) => this.bus.on(event, handler), lang: this.lang,
+      player: () => this.playerState(),
+      onPlayerChange: (handler) => this.bus.on("player:change", () => handler()),
+      signIn: (signInOptions) => this.signin.signIn(signInOptions),
+      rename: (name) => this.rename(name),
+      signOut: () => this.signin.signOut(),
+      canRenameAccount: () => this.signin.onSiteOrigin,
+    }, options.ui);
     this.review = new Review({
       http,
       gameId: game.id,

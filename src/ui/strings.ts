@@ -17,6 +17,20 @@ export interface UiStrings {
   reviewLater: string;
   reviewSignedTitle: string;
   reviewSignedLead: string;
+  // The profile badge
+  profileMenu: string;
+  profileGuest: string;
+  profileAccount: string;
+  profileChange: string;
+  profileSave: string;
+  profileSaveLead: string;
+  profileHaveAccount: string;
+  profileSignIn: string;
+  profileSignOut: string;
+  nameLabel: string;
+  nameSave: string;
+  nameCancel: string;
+  nameFailed: string;
   // Sign-in panel
   signInTitle: string;
   signInTitleReview: string;
@@ -51,6 +65,19 @@ export interface UiStrings {
 export const STRINGS: Record<UiLang, UiStrings> = {
   en: {
     close: "Close",
+    profileMenu: "Profile: {name}",
+    profileGuest: "Guest on this device",
+    profileAccount: "TGB account",
+    profileChange: "Change",
+    profileSave: "Save name and progress",
+    profileSaveLead: "One step: a fingerprint, Face ID or a code from an email.",
+    profileHaveAccount: "Already have an account?",
+    profileSignIn: "Sign in",
+    profileSignOut: "Sign out",
+    nameLabel: "Your name",
+    nameSave: "Save",
+    nameCancel: "Cancel",
+    nameFailed: "The name was not changed. Check its length and try again.",
     reviewTitle: "How do you like the game?",
     reviewTitleFeedback: "What do you think of the game?",
     reviewLead: "A rating counts in your account: one quick sign-in step.",
@@ -92,6 +119,19 @@ export const STRINGS: Record<UiLang, UiStrings> = {
   },
   ru: {
     close: "Закрыть",
+    profileMenu: "Профиль: {name}",
+    profileGuest: "Гость на этом телефоне",
+    profileAccount: "Аккаунт TGB",
+    profileChange: "Изменить",
+    profileSave: "Сохранить имя и прогресс",
+    profileSaveLead: "Один шаг: отпечаток, Face ID или код из письма.",
+    profileHaveAccount: "Уже есть аккаунт?",
+    profileSignIn: "Войти",
+    profileSignOut: "Выйти",
+    nameLabel: "Ваше имя",
+    nameSave: "Сохранить",
+    nameCancel: "Отмена",
+    nameFailed: "Имя не изменилось. Проверьте длину и попробуйте ещё раз.",
     reviewTitle: "Как вам игра?",
     reviewTitleFeedback: "Что вы думаете об игре?",
     reviewLead: "Оценка засчитывается в аккаунте: один быстрый шаг входа.",

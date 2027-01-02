@@ -121,3 +121,9 @@ test("strings: a flat override and a per-language one", () => {
   assert.equal(resolveStrings("ru", { close: "Вон", ru: { close: "Нет" } }).close, "Нет");
   assert.equal(fill("Continue as {name}", { name: "Ann" }), "Continue as Ann");
 });
+
+test("strings: Russian and English have the same labels", async () => {
+  const { STRINGS } = await import("../src/ui/strings.ts");
+  assert.deepEqual(Object.keys(STRINGS.ru).sort(), Object.keys(STRINGS.en).sort());
+  for (const lang of ["ru", "en"] as const) for (const [key, value] of Object.entries(STRINGS[lang])) assert.ok(value.length > 0, `${lang}.${key} is empty`);
+});

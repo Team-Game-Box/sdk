@@ -7,6 +7,7 @@ import type { AuthApi } from "../site-auth.ts";
 import type { SignInRequest, SignInResult } from "../signin.ts";
 import { resolveLook, type Look, type UiLook } from "./host.ts";
 import { SignInFlow } from "./signin-flow.ts";
+import { mountProfileBadge, type BadgeHandle, type BadgePlayer } from "./profile-badge.ts";
 import { openReviewCard, type CardHandle } from "./review-card.ts";
 import type { ReviewKind } from "../review.ts";
 import { openSignInPanel, type PanelHandle } from "./signin-panel.ts";
@@ -19,6 +20,8 @@ export interface UiOptions extends UiLook {
   signIn?: WidgetMode;
   /** The invitation card that `tgb.review.suggest()` draws for a person who has played enough: `"builtin"` by default. With `"none"` `suggest()` draws nothing and says `{ shown: false, reason: "not_signed_in" }`, so the game draws its own card from `status()`. */
   review?: WidgetMode;
+  /** The profile badge in the top right corner (name, "Save name and progress", sign out): `"builtin"` by default. With `"none"` the game shows the player itself (`tgb.player`, `tgb.on("player:change")`); `tgb.ui.profile.mount(element)` still works. */
+  profile?: WidgetMode;
 }
 
 /** What the kit needs from the SDK. */
@@ -28,6 +31,22 @@ export interface UiHooks {
   on(event: "signin:close", handler: (result: SignInResult) => void): () => void;
   /** The language of the game (`connect({ lang })`). */
   lang: string;
+  /** Who plays now, or `null`. */
+  player(): BadgePlayer | null;
+  onPlayerChange(handler: () => void): () => void;
+  signIn(options: { reason: string }): Promise<unknown>;
+  rename(name: string): Promise<unknown>;
+  signOut(): void;
+  /** An account can be renamed on the TGB origin only. */
+  canRenameAccount(): boolean;
+}
+
+/** `tgb.ui.profile`. */
+export interface ProfileUi {
+  /** Draw the badge inside this element instead of the corner of the page. */
+  mount(element: HTMLElement): void;
+  /** Remove the badge. */
+  unmount(): void;
 }
 
 /** `tgb.ui`. */
@@ -36,6 +55,8 @@ export interface UiApi {
   readonly enabled: boolean;
   /** Change the looks and words for what the kit draws next (and the panel that is open, when it is next drawn). */
   configure(look: UiLook): void;
+  /** The profile badge. */
+  readonly profile: ProfileUi;
   /** Close what is open and stop listening. */
   destroy(): void;
 }
@@ -47,6 +68,8 @@ export class UiKit implements UiApi {
   private look: Look;
   private panel: { flow: SignInFlow; handle: PanelHandle } | null = null;
   private readonly offs: (() => void)[] = [];
+  private badge: BadgeHandle | null = null;
+  readonly profile: ProfileUi = { mount: (element) => this.mountBadge(element), unmount: () => this.unmountBadge() };
 
   constructor(hooks: UiHooks, options: UiOptions | false | undefined) {
     this.hooks = hooks;
@@ -54,6 +77,11 @@ export class UiKit implements UiApi {
     this.look = resolveLook(this.options, hooks.lang);
     this.enabled = options !== false && typeof document !== "undefined";
     if (!this.enabled) return;
+    if (this.options.profile !== "none") {
+      const start = () => this.mountBadge(null);
+      if (document.body) queueMicrotask(start);
+      else document.addEventListener("DOMContentLoaded", start, { once: true });
+    }
     if (this.options.signIn !== "none") {
       this.offs.push(hooks.on("signin:open", (request) => this.openSignIn(request)));
       this.offs.push(hooks.on("signin:close", () => this.closeSignIn()));
@@ -63,11 +91,39 @@ export class UiKit implements UiApi {
   configure(look: UiLook): void {
     this.options = { ...this.options, ...look };
     this.look = resolveLook(this.options, this.hooks.lang);
+    this.badge?.refresh(this.look);
   }
 
   destroy(): void {
     for (const off of this.offs.splice(0)) off();
     this.closeSignIn();
+    this.unmountBadge();
+  }
+
+  private mountBadge(place: HTMLElement | null): void {
+    if (!this.enabled) return;
+    this.unmountBadge();
+    const hooks = this.hooks;
+    this.badge = mountProfileBadge(this.look, place, {
+      player: () => hooks.player(),
+      signIn: (reason) => void hooks.signIn({ reason }).catch(() => {}),
+      rename: (name) => hooks.rename(name),
+      signOut: () => hooks.signOut(),
+      canRename: () => !hooks.player()?.signedIn || hooks.canRenameAccount(),
+    });
+    // The off function of the change listener goes with the badge.
+    const off = hooks.onPlayerChange(() => this.badge?.refresh());
+    const badge = this.badge;
+    const destroy = badge.destroy;
+    badge.destroy = () => {
+      off();
+      destroy();
+    };
+  }
+
+  private unmountBadge(): void {
+    this.badge?.destroy();
+    this.badge = null;
   }
 
   private openSignIn(request: SignInRequest): void {

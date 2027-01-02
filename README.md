@@ -63,6 +63,24 @@ tgb.player.signOut();                                  // forget it on this devi
 
 You choose when to ask and how: `signIn({ mode: "inline" | "window" | "redirect" | "auto", methods, name, lang, reason, keep })`. On the TGB origin, `mode: "inline"` draws nothing itself: listen to `tgb.on("signin:open", ...)`, show your panel and call `tgb.auth.passkey.login()` / `.register()`. Without a listener, `auto` uses the TGB window. `redirect` goes through the same tab; give `keep` what the page must get back and read it with `tgb.player.takeReturn()`. `tgb.player(name)` still works for games that ask the name themselves (`connect({ autoName: false })`).
 
+### The built-in interface (optional)
+
+In a browser the SDK draws three small widgets (Shadow DOM, ru/en, light and dark): the sign-in panel for games on the TGB origin, the rating invitation card, and a profile badge in the corner. Each one is switched off on its own, and each one only calls the public methods, so a game can draw the same things itself.
+
+```ts
+await TGB.connect({
+  key, lang: "ru",
+  ui: { theme: "auto", style: "auto",             // style: "sheet" | "dialog" | "auto"
+        signIn: "builtin", review: "builtin", profile: "none",   // "none" = draw it yourself
+        strings: { ru: { reviewRate: "Оценить игру" } },
+        container: document.querySelector("#tgb") }, // draw inside an element, not over the game
+});
+tgb.ui.profile.mount(document.querySelector("#me")); // the badge in your own layout
+// CSS variables on the tgb-ui element: --tgb-accent, --tgb-radius, --tgb-font, --tgb-bg, --tgb-fg ...
+```
+
+`ui: false` turns the whole kit off. Try it without a server of your own: `pnpm build && node demo/server.mjs` (a fake TGB and a demo game; `demo/check*.mjs` drive it in headless Chrome).
+
 ### Asking for a rating (optional)
 
 The game decides when to ask: there are no timers and no automatic requests. The rating and the text are written **only by the TGB widget** (a page of the TGB origin, in a window; an overlay on the TGB origin), so a game cannot rate itself: the game sees the outcome (`rated` or `closed`) and never the rating or the text. A game in beta gets feedback instead of a review, the same methods.

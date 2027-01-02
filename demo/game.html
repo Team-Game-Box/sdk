@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<header><b>Быстрый палец</b><span id="who">…</span></header>
+<header><b>Быстрый палец</b><span id="who"></span></header>
 <main>
   <div class="card"><b>Партия окончена</b><div>1. Аня 3 · 2. Вы 2 · 3. Дима 0</div></div>
   <button id="save">Save name</button>
@@ -31,12 +31,12 @@
 <script type="module">
   const q = new URLSearchParams(location.search);
   const sdkMod = await import("/sdk/tgb.js");
-  const ui = q.get("ui") === "off" ? false : { theme: q.get("theme") ?? "auto", style: q.get("style") ?? "auto", review: q.get("review") ?? "builtin", ...(q.get("container") ? { container: document.querySelector(q.get("container")) } : {}) };
+  const ui = q.get("ui") === "off" ? false : { theme: q.get("theme") ?? "auto", style: q.get("style") ?? "auto", review: q.get("review") ?? "builtin", profile: q.get("profile") ?? "builtin", ...(q.get("container") ? { container: document.querySelector(q.get("container")) } : {}) };
   if (q.get("theme") === "dark") document.body.classList.add("dark");
   const tgb = await sdkMod.TGB.connect({ key: "tgb_pk_demo", url: location.origin, lang: q.get("lang") ?? "en", ui });
   window.tgb = tgb;
   const log = (line) => (document.querySelector("#log").textContent += line + "\n");
-  const who = () => (document.querySelector("#who").textContent = tgb.player.name + (tgb.player.signedIn ? " ✓" : ""));
+  const who = () => (document.querySelector("#who").textContent = q.get("ui") === "off" ? tgb.player.name + (tgb.player.signedIn ? " ✓" : "") : "");
   who();
   tgb.on("player:change", who);
   tgb.on("signin:close", (r) => log("signin:close " + JSON.stringify(r.ok ? { ok: true, name: r.player.name, claimed: r.claimedSeconds } : r)));
