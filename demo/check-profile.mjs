@@ -20,7 +20,7 @@ const tap = (key) => badge(`s.querySelector('[data-key="${key}"]').click()`);
 const focused = () => badge(`s.activeElement?.getAttribute("data-key") ?? null`);
 const fresh = async (query = "") => {
   await arrange("account=&passkey=0&reviewed=0&playSeconds=600");
-  await chrome.goto(`${base}/?${query}`);
+  await chrome.goto(`${base}/?${query.includes("profile=") ? "" : "profile=builtin&"}${query}`);
   await chrome.eval(`tgb.player.signOut()`);
   await chrome.sleep(300);
 };

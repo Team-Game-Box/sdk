@@ -31,7 +31,7 @@
 <script type="module">
   const q = new URLSearchParams(location.search);
   const sdkMod = await import("/sdk/tgb.js");
-  const ui = q.get("ui") === "off" ? false : { theme: q.get("theme") ?? "auto", style: q.get("style") ?? "auto", review: q.get("review") ?? "builtin", profile: q.get("profile") ?? "builtin", ...(q.get("container") ? { container: document.querySelector(q.get("container")) } : {}) };
+  const ui = q.get("ui") === "off" ? false : { theme: q.get("theme") ?? "auto", style: q.get("style") ?? "auto", review: q.get("review") ?? "builtin", profile: q.get("profile") ?? "none", ...(q.get("container") ? { container: document.querySelector(q.get("container")) } : {}) };
   if (q.get("theme") === "dark") document.body.classList.add("dark");
   const tgb = await sdkMod.TGB.connect({ key: "tgb_pk_demo", url: location.origin, lang: q.get("lang") ?? "en", ui });
   window.tgb = tgb;

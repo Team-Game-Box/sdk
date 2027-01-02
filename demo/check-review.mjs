@@ -42,6 +42,7 @@ try {
   await arrange("account=Maria&reviewed=0&playSeconds=600");
   await chrome.goto(`${base}/?lang=en`);
   await chrome.eval(`tgb.player.signOut()`);
+  await chrome.sleep(400);
   await click("#suggest");
   await chrome.sleep(400);
   assert.equal(await inShadow(`s.length`), 1, "one card");
@@ -68,6 +69,7 @@ try {
   await arrange("account=&reviewed=0");
   await chrome.goto(`${base}/?lang=ru`);
   await chrome.eval(`tgb.player.signOut()`);
+  await chrome.sleep(400);
   await click("#suggest");
   await chrome.sleep(300);
   await inShadow(`s[0].querySelector('[data-key="later"]').focus()`);
@@ -83,6 +85,7 @@ try {
   await arrange("playSeconds=100");
   await chrome.goto(`${base}/?lang=en`);
   await chrome.eval(`tgb.player.signOut()`);
+  await chrome.sleep(400);
   await click("#suggest");
   await chrome.sleep(300);
   assert.equal(await chrome.eval(`document.querySelector("tgb-ui")`), null);
@@ -91,6 +94,7 @@ try {
   await arrange("playSeconds=600");
   await chrome.goto(`${base}/?lang=en&review=none`);
   await chrome.eval(`tgb.player.signOut()`);
+  await chrome.sleep(400);
   await click("#suggest");
   await chrome.sleep(300);
   assert.equal(await chrome.eval(`document.querySelector("tgb-ui")`), null);
@@ -98,6 +102,7 @@ try {
 
   await chrome.goto(`${base}/?lang=en&slot=1`);
   await chrome.eval(`tgb.player.signOut()`);
+  await chrome.sleep(400);
   await click("#suggest");
   await chrome.sleep(300);
   assert.equal(await chrome.eval(`document.querySelector("#slot tgb-ui") !== null`), true, "the card sits in the container");
@@ -106,6 +111,7 @@ try {
   // Without the kit: the game reads the status and draws its own card, then uses the same methods.
   await chrome.goto(`${base}/?ui=off`);
   await chrome.eval(`tgb.player.signOut()`);
+  await chrome.sleep(400);
   const bare = await chrome.eval(`(async () => {
     const status = await tgb.review.status();
     const outcome = await tgb.review.suggest();
