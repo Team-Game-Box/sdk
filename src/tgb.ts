@@ -256,7 +256,7 @@ export class TGB {
   /** Asking for a rating: `status()`, `suggest()`, `open()`. The rating is written by the TGB widget only. See `ReviewApi`. */
   readonly review: ReviewApi;
   /** The built-in interface: `tgb.ui.configure({ theme })`, `tgb.ui.destroy()`. See `UiApi`. */
-  readonly ui: UiApi;
+  readonly ui: UiKit;
   private readonly http: Http;
   private readonly maxMessageKb: number | undefined;
   private readonly local: KeyValueStorage;
@@ -291,6 +291,8 @@ export class TGB {
       token: () => this.signin.token,
       ensureFresh: () => this.signin.ensureFresh(),
       signIn: (signInOptions) => this.signin.signIn(signInOptions),
+      anonymousToken: () => this.me?.token ?? null,
+      invite: this.ui.enabled && (options.ui || {}).review !== "none" ? (card) => this.ui.inviteToRate(card) : null,
       fire: (event, ...args) => this.bus.fire(event, ...args),
     });
     this.leaderboards = new Leaderboards(http, () => this.requirePlayer().token);

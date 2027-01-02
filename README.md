@@ -74,7 +74,7 @@ rateButton.onclick = () => tgb.review.open(); // the game's own "Rate" button: s
 tgb.on("review:sent", ({ result }) => thank(result === "rated"));
 ```
 
-`suggest()` opens nothing (and never throws) if the person cannot rate yet (`not_enough_play_time`), already did (`already_reviewed`), closed the widget earlier in this session (`declined`), or is not signed in (`not_signed_in`: pass `{ signIn: true }` to sign in first). Draw your own card or button from `status()`; the form is always TGB's. Call `open()` from a tap: a browser may block a window that a timer or a promise opens.
+For a person who has not signed in but has played enough, `suggest()` draws a card on the page ("How do you like the game?"); a tap signs in and opens the widget. `ui: { review: "none" }` turns the card off. Otherwise `suggest()` opens nothing (and never throws) if the person cannot rate yet (`not_enough_play_time`), already did (`already_reviewed`), closed the widget earlier in this session (`declined`), or is not signed in (`not_signed_in`: pass `{ signIn: true }` to sign in first). Draw your own card or button from `status()`; the form is always TGB's. Call `open()` from a tap: a browser may block a window that a timer or a promise opens.
 
 What the SDK guarantees, how to come back after a reload, shared screens, security, and every method, event and error: [tgb.kovalev.app/docs/sdk](https://tgb.kovalev.app/docs/sdk/).
 

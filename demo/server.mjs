@@ -46,6 +46,7 @@ createServer(async (req, res) => {
       // /set?playSeconds=400&passkey=1&account=Maria : arrange the server for a check
       if (url.searchParams.has("playSeconds")) state.playSeconds = Number(url.searchParams.get("playSeconds"));
       if (url.searchParams.has("passkey")) state.hasPasskey = url.searchParams.get("passkey") === "1";
+      if (url.searchParams.has("reviewed")) state.reviewed = url.searchParams.get("reviewed") === "1";
       if (url.searchParams.has("account")) state.account = url.searchParams.get("account") ? { id: "acc1", name: url.searchParams.get("account") } : null;
       return json(res, 200, { ok: true });
     }
@@ -63,6 +64,19 @@ createServer(async (req, res) => {
       if (!me) return fail(res, 404, "unknown_player");
       if (req.method === "PATCH") me.name = (await body(req)).name;
       return json(res, 200, me);
+    }
+    if (path === "/v1/catalog/games/g1/review") {
+      const signed = (req.headers.authorization ?? "").includes("tgb_pa_");
+      const anon = state.players.has(req.headers["x-player-token"]);
+      if (!signed && !anon) return fail(res, 401, "unknown_player");
+      return json(res, 200, { kind: "review", play_seconds: state.playSeconds, required_seconds: 300, own_game: false, can_review: state.playSeconds >= 300 && !state.reviewed, has_review: signed && state.reviewed, review: null });
+    }
+    if (path === "/widget/review/" || path === "/ru/widget/review/") {
+      // A stand-in for TGB's rating widget: the real one is a page of the TGB site.
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      return res.end(`<!doctype html><meta charset=utf-8><body style="font:16px system-ui;padding:20px"><h3>TGB widget (stand-in)</h3><button id=r>Rate 5</button> <button id=c>Close</button><script>
+        const say = (result) => { if (result === "rated") fetch("/set?reviewed=1"); (window.opener || window.parent).postMessage({ tgb: "review-widget", result }, "*"); };
+        r.onclick = () => say("rated"); c.onclick = () => say("closed");</script>`);
     }
     if (path === "/v1/presence") return json(res, 200, {});
     if (path === "/v1/accounts/me") return state.account ? json(res, 200, { account: state.account }) : fail(res, 401, "not_signed_in");

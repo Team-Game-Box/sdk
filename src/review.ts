@@ -82,6 +82,8 @@ export interface ReviewOpenOptions {
    * Call it from a tap: the browser may block the second window otherwise.
    */
   signIn?: boolean | SignInOptions;
+  /** `suggest()` for a person who has not signed in yet: draw the invitation card inside this element instead of over the bottom of the page (the built-in interface only). */
+  container?: HTMLElement;
 }
 
 /** The events of `tgb.on(...)` that `tgb.review` adds. */
@@ -116,6 +118,14 @@ export interface ReviewHooks {
   token: () => string | null;
   ensureFresh: () => Promise<void>;
   signIn: (options: SignInOptions) => Promise<PlayerProfile>;
+  /** The anonymous player's token (`X-Player-Token`), or `null`: the status is read for them too. */
+  anonymousToken?: () => string | null;
+  /**
+   * Draws the invitation card ("How do you like the game?") for `suggest()`, or `null` if nothing draws it
+   * (`ui: { review: "none" }`, not a browser). `stage: "invite"`: the person is anonymous; `"rate"`: they
+   * signed in and one more tap opens the widget (a browser lets a window open from a tap only).
+   */
+  invite?: ((card: { kind: ReviewKind | null; stage: "invite" | "rate"; container: HTMLElement | null }) => { answer: Promise<boolean>; close(): void }) | null;
   fire: <E extends keyof ReviewEvents>(event: E, ...args: ReviewEvents[E]) => void;
 }
 
@@ -172,14 +182,14 @@ export class Review implements ReviewApi {
   }
 
   suggest(options: ReviewOpenOptions = {}): Promise<ReviewOutcome> {
-    return this.present(true, options.signIn ?? false);
+    return this.present(true, options.signIn ?? false, options.container ?? null);
   }
 
   open(options: ReviewOpenOptions = {}): Promise<ReviewOutcome> {
-    return this.present(false, options.signIn ?? true);
+    return this.present(false, options.signIn ?? true, null);
   }
 
-  private async present(asking: boolean, signIn: boolean | SignInOptions): Promise<ReviewOutcome> {
+  private async present(asking: boolean, signIn: boolean | SignInOptions, container: HTMLElement | null): Promise<ReviewOutcome> {
     if (this.opened) return { shown: false, reason: "already_open", status: null };
     if (!this.hooks.page) return { shown: false, reason: "no_browser", status: null };
     if (asking && this.declined) return { shown: false, reason: "declined", status: null };
@@ -203,7 +213,19 @@ export class Review implements ReviewApi {
     if (this.opened) return { shown: false, reason: "already_open", status };
     // `open()` is the person's own wish: it asks nothing but the sign-in. `suggest()` is the game's idea: it respects the status.
     if (asking && !status.canReview) return { shown: false, reason: status.reason ?? "not_allowed", status };
-    if (!status.signedIn) return { shown: false, reason: "not_signed_in", status };
+    if (!status.signedIn) {
+      // An anonymous person who has played enough (the server says `canReview`): invite them on the page.
+      if (asking && this.hooks.invite) {
+        const invited = this.invite(status, container);
+        this.opened = invited;
+        try {
+          return await invited;
+        } finally {
+          this.opened = null;
+        }
+      }
+      return { shown: false, reason: "not_signed_in", status };
+    }
 
     const shown = this.show(status.kind);
     this.opened = shown;
@@ -212,6 +234,39 @@ export class Review implements ReviewApi {
     } finally {
       this.opened = null;
     }
+  }
+
+  /**
+   * The card on the page, then (on a tap) the sign-in, then the widget. The card draws no form:
+   * the widget is TGB's. If the browser blocks the window (the sign-in took a while), a second card
+   * asks for one more tap.
+   */
+  private async invite(status: ReviewStatus, container: HTMLElement | null): Promise<ReviewOutcome> {
+    const draw = (stage: "invite" | "rate", kind: ReviewKind | null) => this.hooks.invite!({ kind, stage, container });
+    if (!(await draw("invite", status.kind).answer)) {
+      this.declined = true;
+      return { shown: false, reason: "declined", status };
+    }
+    let fresh = status;
+    try {
+      await this.hooks.signIn({ reason: "review" });
+      fresh = await this.status();
+    } catch (error) {
+      if (error instanceof TgbError && ["sign_in_cancelled", "access_denied"].includes(error.code)) return { shown: false, reason: "sign_in_cancelled", status };
+      return { shown: false, reason: "unavailable", status };
+    }
+    // After signing in the time of the anonymous player is on the account; the server may still say no.
+    if (!fresh.signedIn) return { shown: false, reason: "not_signed_in", status: fresh };
+    if (!fresh.canReview && fresh.reason !== "already_reviewed") return { shown: false, reason: fresh.reason ?? "not_allowed", status: fresh };
+    let outcome = await this.show(fresh.kind);
+    if (!outcome.shown && outcome.reason === "popup_blocked") {
+      if (!(await draw("rate", fresh.kind).answer)) {
+        this.declined = true;
+        return { shown: false, reason: "declined", status: fresh };
+      }
+      outcome = await this.show(fresh.kind);
+    }
+    return outcome;
   }
 
   /** Open the widget and wait until it says `rated` or `closed` (or its window is gone). */
@@ -266,14 +321,19 @@ export class Review implements ReviewApi {
   private async read(): Promise<ReviewStatus> {
     await this.hooks.ensureFresh();
     const token = this.hooks.token();
-    if (!token) return { ...NOT_SIGNED_IN };
+    // Not signed in: an anonymous player is asked about with the game key and their own token (read-only,
+    // the seconds played without signing in). `canReview` then means "may write after signing in".
+    const anonymous = token ? null : (this.hooks.anonymousToken?.() ?? null);
+    if (!token && !anonymous) return { ...NOT_SIGNED_IN };
+    const auth = token ? { bearer: token } : { playerToken: anonymous! };
     const base = `/v1/catalog/games/${encodeURIComponent(this.hooks.gameId)}`;
+    const mark = (status: ReviewStatus): ReviewStatus => (token ? status : { ...status, signedIn: false });
     try {
-      return fromReview(await this.hooks.http.request<ReviewAnswer>(`${base}/review`, { bearer: token }));
+      return mark(fromReview(await this.hooks.http.request<ReviewAnswer>(`${base}/review`, auth)));
     } catch (error) {
       if (!(error instanceof TgbError)) throw error;
       if (error.code === "game_in_beta") {
-        return fromFeedback(await this.hooks.http.request<FeedbackAnswer>(`${base}/feedback`, { bearer: token }));
+        return mark(fromFeedback(await this.hooks.http.request<FeedbackAnswer>(`${base}/feedback`, auth)));
       }
       // The token is not accepted any more (and could not be renewed): the same as not signed in.
       if (error.code === "unknown_player" || error.code === "not_signed_in") return { ...NOT_SIGNED_IN };

@@ -24,12 +24,14 @@
   <div class="card"><b>Партия окончена</b><div>1. Аня 3 · 2. Вы 2 · 3. Дима 0</div></div>
   <button id="save">Save name</button>
   <button id="rate">Rate</button>
+  <button id="suggest">Suggest</button>
+  <div id="slot"></div>
   <div class="card" id="log"></div>
 </main>
 <script type="module">
   const q = new URLSearchParams(location.search);
   const sdkMod = await import("/sdk/tgb.js");
-  const ui = q.get("ui") === "off" ? false : { theme: q.get("theme") ?? "auto", style: q.get("style") ?? "auto", ...(q.get("container") ? { container: document.querySelector(q.get("container")) } : {}) };
+  const ui = q.get("ui") === "off" ? false : { theme: q.get("theme") ?? "auto", style: q.get("style") ?? "auto", review: q.get("review") ?? "builtin", ...(q.get("container") ? { container: document.querySelector(q.get("container")) } : {}) };
   if (q.get("theme") === "dark") document.body.classList.add("dark");
   const tgb = await sdkMod.TGB.connect({ key: "tgb_pk_demo", url: location.origin, lang: q.get("lang") ?? "en", ui });
   window.tgb = tgb;
@@ -40,6 +42,11 @@
   tgb.on("signin:close", (r) => log("signin:close " + JSON.stringify(r.ok ? { ok: true, name: r.player.name, claimed: r.claimedSeconds } : r)));
   document.querySelector("#save").onclick = () => tgb.player.signIn({ reason: "save" }).catch((e) => log("signIn failed: " + e.code));
   document.querySelector("#rate").onclick = () => tgb.player.signIn({ reason: "review" }).catch((e) => log("signIn failed: " + e.code));
+  tgb.on("review:sent", (r) => log("review:sent " + JSON.stringify(r)));
+  document.querySelector("#suggest").onclick = async () => {
+    const o = await tgb.review.suggest(q.get("slot") ? { container: document.querySelector("#slot") } : {});
+    log("suggest -> " + JSON.stringify(o.shown ? { shown: true, result: o.result } : { shown: false, reason: o.reason }));
+  };
   window.ready = true;
 </script>
 </body>

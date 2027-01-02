@@ -7,6 +7,8 @@ import type { AuthApi } from "../site-auth.ts";
 import type { SignInRequest, SignInResult } from "../signin.ts";
 import { resolveLook, type Look, type UiLook } from "./host.ts";
 import { SignInFlow } from "./signin-flow.ts";
+import { openReviewCard, type CardHandle } from "./review-card.ts";
+import type { ReviewKind } from "../review.ts";
 import { openSignInPanel, type PanelHandle } from "./signin-panel.ts";
 
 export type WidgetMode = "builtin" | "none";
@@ -15,6 +17,8 @@ export type WidgetMode = "builtin" | "none";
 export interface UiOptions extends UiLook {
   /** The on-page sign-in panel (`mode: "inline"`): `"builtin"` by default. With `"none"` the game draws its own on `tgb.on("signin:open")`. */
   signIn?: WidgetMode;
+  /** The invitation card that `tgb.review.suggest()` draws for a person who has played enough: `"builtin"` by default. With `"none"` `suggest()` draws nothing and says `{ shown: false, reason: "not_signed_in" }`, so the game draws its own card from `status()`. */
+  review?: WidgetMode;
 }
 
 /** What the kit needs from the SDK. */
@@ -73,6 +77,11 @@ export class UiKit implements UiApi {
     // The game's `ui.lang` wins; else the language the sign-in was asked in.
     const look = this.options.lang ? this.look : resolveLook({ ...this.options, lang: request.lang }, this.hooks.lang);
     this.panel = { flow, handle: openSignInPanel(flow, look) };
+  }
+
+  /** The invitation card of `tgb.review.suggest()`. Used by the SDK, not by games. */
+  inviteToRate(card: { kind: ReviewKind | null; stage: "invite" | "rate"; container: HTMLElement | null }): CardHandle {
+    return openReviewCard(this.look, card);
   }
 
   private closeSignIn(): void {

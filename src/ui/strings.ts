@@ -7,6 +7,16 @@ export type UiLang = "ru" | "en";
 export interface UiStrings {
   close: string;
   or: string;
+  // The invitation to rate
+  reviewTitle: string;
+  reviewTitleFeedback: string;
+  reviewLead: string;
+  reviewLeadFeedback: string;
+  reviewRate: string;
+  reviewWrite: string;
+  reviewLater: string;
+  reviewSignedTitle: string;
+  reviewSignedLead: string;
   // Sign-in panel
   signInTitle: string;
   signInTitleReview: string;
@@ -41,6 +51,15 @@ export interface UiStrings {
 export const STRINGS: Record<UiLang, UiStrings> = {
   en: {
     close: "Close",
+    reviewTitle: "How do you like the game?",
+    reviewTitleFeedback: "What do you think of the game?",
+    reviewLead: "A rating counts in your account: one quick sign-in step.",
+    reviewLeadFeedback: "The game is in beta: tell the author what to fix or keep.",
+    reviewRate: "Rate",
+    reviewWrite: "Write to the author",
+    reviewLater: "Not now",
+    reviewSignedTitle: "You are signed in",
+    reviewSignedLead: "One tap left: rate the game.",
     or: "or",
     signInTitle: "Sign in",
     signInTitleReview: "Save your rating in an account",
@@ -73,6 +92,15 @@ export const STRINGS: Record<UiLang, UiStrings> = {
   },
   ru: {
     close: "Закрыть",
+    reviewTitle: "Как вам игра?",
+    reviewTitleFeedback: "Что вы думаете об игре?",
+    reviewLead: "Оценка засчитывается в аккаунте: один быстрый шаг входа.",
+    reviewLeadFeedback: "Игра в бете: скажите автору, что поправить и что оставить.",
+    reviewRate: "Оценить",
+    reviewWrite: "Написать автору",
+    reviewLater: "Не сейчас",
+    reviewSignedTitle: "Вы вошли",
+    reviewSignedLead: "Остался один тап: оцените игру.",
     or: "или",
     signInTitle: "Вход",
     signInTitleReview: "Сохраните оценку в аккаунте",

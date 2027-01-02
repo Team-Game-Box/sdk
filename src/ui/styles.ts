@@ -87,3 +87,21 @@ export const SIGNIN_CSS = `
 @keyframes tgb-rise { from { transform: translateY(24px); opacity: .4; } }
 @keyframes tgb-pop { from { transform: scale(.97); opacity: .4; } }
 `;
+
+export const REVIEW_CSS = `
+.card-wrap { position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--tgb-z, 2147481000); display: flex; justify-content: center; padding: 12px; pointer-events: none; }
+.card-wrap.inline { position: static; padding: 0; display: block; pointer-events: auto; }
+.card {
+  pointer-events: auto; width: 100%; max-width: 440px; position: relative;
+  background: var(--_bg); color: var(--_fg); border: 1px solid var(--_line); border-radius: var(--_radius);
+  box-shadow: var(--_shadow); padding: 16px 16px 14px;
+}
+.card-wrap.inline .card { box-shadow: none; max-width: none; }
+.card .tag { font-size: 12px; color: var(--_muted); margin: 0 0 4px; }
+.card h2 { margin: 0 0 4px; font-size: 18px; line-height: 1.25; }
+.card .lead { margin: 0 0 12px; font-size: 14px; }
+.card .row { display: flex; gap: 8px; }
+.card .row .btn { width: auto; flex: 1; }
+.card .row .btn.quiet { flex: 0 0 auto; padding-left: 12px; padding-right: 12px; }
+@media (prefers-reduced-motion: no-preference) { .card { animation: tgb-rise .18s ease-out; } }
+`;
