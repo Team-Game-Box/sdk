@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2027-01-02)
 
 - Anonymous players and signing in with a TGB account (OAuth 2.0 code + PKCE for other sites, on-page sign-in for games on the TGB origin; ADR 011 and 012 of the platform).
   - **An anonymous player at start.** `TGB.connect` makes a player with an issued name ("Brave Fox 4821", "Смелый Енот 4821" by `lang`) and remembers it, so a person plays at once and the play time counts. `tgb.player(name)` still works: the issued name is replaced by the game's own. `connect({ autoName: false })` turns this off for a game that asks the name itself; `connect({ lang })` sets the language of names and sign-in. `tgb.player.anonymous`, `.id`, `.name`.
