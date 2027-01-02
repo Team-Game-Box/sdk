@@ -109,6 +109,7 @@ export class UiKit implements UiApi {
       signIn: (reason) => void hooks.signIn({ reason }).catch(() => {}),
       rename: (name) => hooks.rename(name),
       signOut: () => hooks.signOut(),
+      emailAvailable: () => hooks.auth.email.available,
       canRename: () => !hooks.player()?.signedIn || hooks.canRenameAccount(),
     });
     // The off function of the change listener goes with the badge.

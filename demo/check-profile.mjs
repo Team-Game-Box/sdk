@@ -83,6 +83,8 @@ try {
   // "Save name and progress" opens the sign-in; signing in puts a check mark; sign out returns a guest.
   await tap("badge");
   await chrome.sleep(150);
+  assert.doesNotMatch(await badge(`s.querySelector(".menu .lead").textContent`), /e-?mail|почт|письм/i, "no word about email while email does not work");
+  assert.match(await badge(`s.querySelector(".menu small").textContent`), /device/);
   await chrome.shot(`${out}/profile-menu-rename-1280-en.png`);
   await tap("save");
   await chrome.sleep(500);

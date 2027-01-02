@@ -64,6 +64,7 @@ try {
   assert.equal(await inShadow(`s.querySelector("[role=dialog]").getAttribute("aria-modal")`), "true");
   const labelled = await inShadow(`(() => { const d = s.querySelector("[role=dialog]"); return d.querySelector("#" + d.getAttribute("aria-labelledby")).textContent })()`);
   assert.ok(labelled && labelled.length > 3, "the dialog has a title that names it");
+  assert.doesNotMatch(await inShadow(`s.querySelector(".lead").textContent + s.querySelector(".fine").textContent`), /e-?mail|почт|письм/i, "no word about email while email does not work");
   await chrome.key("Escape");
 
   // 4. A new person: the fingerprint button finds no key, offers to create, and signs in.

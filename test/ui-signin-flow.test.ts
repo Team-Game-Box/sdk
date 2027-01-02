@@ -127,3 +127,25 @@ test("strings: Russian and English have the same labels", async () => {
   assert.deepEqual(Object.keys(STRINGS.ru).sort(), Object.keys(STRINGS.en).sort());
   for (const lang of ["ru", "en"] as const) for (const [key, value] of Object.entries(STRINGS[lang])) assert.ok(value.length > 0, `${lang}.${key} is empty`);
 });
+
+test("strings: only the email-specific labels talk about email", async () => {
+  const { STRINGS } = await import("../src/ui/strings.ts");
+  const allowed = (key: string) => /^(email|code)/.test(key) || key.endsWith("Email");
+  for (const lang of ["ru", "en"] as const) {
+    for (const [key, value] of Object.entries(STRINGS[lang])) {
+      if (!allowed(key)) assert.doesNotMatch(value, /e-?mail|почт|письм/i, `${lang}.${key} mentions email but is shown without it`);
+    }
+  }
+  assert.match(STRINGS.ru.profileGuest, /устройстве/);
+  assert.equal(STRINGS.en.profileGuest, "Guest on this device");
+});
+
+test("a passkey that cannot work mentions email only when email works", async () => {
+  const unsupported = async () => { throw new TgbError("passkey_not_supported", "x"); };
+  const without = new SignInFlow(fakeAuth({ login: unsupported }).auth, request());
+  await without.passkeyLogin();
+  assert.deepEqual(without.state.note, { kind: "error", key: "passkeyUnsupported" });
+  const withMail = new SignInFlow(fakeAuth({ login: unsupported, emailAvailable: true }).auth, request({ methods: ["passkey", "email"] }));
+  await withMail.passkeyLogin();
+  assert.deepEqual(withMail.state.note, { kind: "error", key: "passkeyUnsupportedEmail" });
+});

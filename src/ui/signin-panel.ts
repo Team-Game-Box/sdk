@@ -79,7 +79,8 @@ function view(flow: SignInFlow, look: Look, titleId: string, typed: Map<string, 
   const name = request.name;
   const reason = request.reason;
   const title = state.step === "code" ? t.codeTitle : reason === "review" ? t.signInTitleReview : reason === "save" ? t.signInTitleSave : t.signInTitle;
-  const lead = reason === "review" ? t.signInLeadReview : reason === "save" ? t.signInLeadSave : t.signInLead;
+  const mail = state.email;
+  const lead = reason === "review" ? t.signInLeadReview : reason === "save" ? (mail ? t.signInLeadSaveEmail : t.signInLeadSave) : mail ? t.signInLeadEmail : t.signInLead;
 
   const out: Node[] = [
     h("button", { class: "close", type: "button", "aria-label": t.close, "data-key": "close", on: { click: cancel } }, "×"),

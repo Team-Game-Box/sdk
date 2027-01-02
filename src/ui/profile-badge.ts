@@ -21,6 +21,8 @@ export interface BadgeActions {
   signOut(): void;
   /** Whether the name can be changed from here (an account is renamed on the TGB origin only). */
   canRename(): boolean;
+  /** Whether signing in by email works (the lead mentions the code from the letter only then). */
+  emailAvailable(): boolean;
 }
 
 export interface BadgeHandle {
@@ -138,7 +140,7 @@ export function mountProfileBadge(look: Look, place: HTMLElement | null, actions
     } else {
       box.append(
         h("div", { class: "stack" }, h("button", { class: "btn primary", type: "button", "data-key": "save", "data-first": !actions.canRename() ? true : false, on: { click: () => { close(false); actions.signIn("save"); } }, text: t.profileSave })),
-        h("p", { class: "lead", text: t.profileSaveLead }),
+        h("p", { class: "lead", text: actions.emailAvailable() ? t.profileSaveLeadEmail : t.profileSaveLead }),
         h("div", { class: "have" }, h("span", { text: t.profileHaveAccount }), h("button", { class: "btn quiet", type: "button", "data-key": "login", on: { click: () => { close(false); actions.signIn("login"); } }, text: t.profileSignIn })),
       );
     }

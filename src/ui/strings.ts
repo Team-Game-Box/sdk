@@ -24,6 +24,8 @@ export interface UiStrings {
   profileChange: string;
   profileSave: string;
   profileSaveLead: string;
+  /** Used instead of `profileSaveLead` when sign-in by email works. */
+  profileSaveLeadEmail: string;
   profileHaveAccount: string;
   profileSignIn: string;
   profileSignOut: string;
@@ -38,11 +40,16 @@ export interface UiStrings {
   signInLead: string;
   signInLeadReview: string;
   signInLeadSave: string;
+  /** The leads that mention the email code: used instead of `signInLead` and `signInLeadSave` when sign-in by email works. */
+  signInLeadEmail: string;
+  signInLeadSaveEmail: string;
   yourNameInGame: string;
   continuePasskey: string;
   createPasskey: string;
   passkeyCancelled: string;
   passkeyUnsupported: string;
+  /** Used instead of `passkeyUnsupported` when sign-in by email works. */
+  passkeyUnsupportedEmail: string;
   passkeyExists: string;
   continueAs: string;
   emailLabel: string;
@@ -70,7 +77,8 @@ export const STRINGS: Record<UiLang, UiStrings> = {
     profileAccount: "TGB account",
     profileChange: "Change",
     profileSave: "Save name and progress",
-    profileSaveLead: "One step: a fingerprint, Face ID or a code from an email.",
+    profileSaveLead: "One step: a fingerprint or Face ID.",
+    profileSaveLeadEmail: "One step: a fingerprint, Face ID or a code from an email.",
     profileHaveAccount: "Already have an account?",
     profileSignIn: "Sign in",
     profileSignOut: "Sign out",
@@ -91,14 +99,17 @@ export const STRINGS: Record<UiLang, UiStrings> = {
     signInTitle: "Sign in",
     signInTitleReview: "Save your rating in an account",
     signInTitleSave: "Save your name and progress",
-    signInLead: "One step: a fingerprint, Face ID or a code from an email.",
+    signInLead: "One step: a fingerprint or Face ID.",
+    signInLeadEmail: "One step: a fingerprint, Face ID or a code from an email.",
     signInLeadReview: "To count your rating you need an account: one step.",
-    signInLeadSave: "One step: a fingerprint, Face ID or a code from an email.",
+    signInLeadSave: "One step: a fingerprint or Face ID.",
+    signInLeadSaveEmail: "One step: a fingerprint, Face ID or a code from an email.",
     yourNameInGame: "Your name in the game",
     continuePasskey: "Continue with fingerprint or Face ID",
     createPasskey: "No account yet? Create one with fingerprint",
     passkeyCancelled: "Nothing was chosen. Try again, or create an account if this is your first time.",
-    passkeyUnsupported: "This browser cannot use a fingerprint or Face ID. Use email instead.",
+    passkeyUnsupported: "This browser cannot use a fingerprint or Face ID.",
+    passkeyUnsupportedEmail: "This browser cannot use a fingerprint or Face ID. Use email instead.",
     passkeyExists: "This device already has a key for this account. Use “Continue”.",
     continueAs: "Continue as {name}",
     emailLabel: "Email",
@@ -120,11 +131,12 @@ export const STRINGS: Record<UiLang, UiStrings> = {
   ru: {
     close: "Закрыть",
     profileMenu: "Профиль: {name}",
-    profileGuest: "Гость на этом телефоне",
+    profileGuest: "Гость на этом устройстве",
     profileAccount: "Аккаунт TGB",
     profileChange: "Изменить",
     profileSave: "Сохранить имя и прогресс",
-    profileSaveLead: "Один шаг: отпечаток, Face ID или код из письма.",
+    profileSaveLead: "Один шаг: отпечаток или Face ID.",
+    profileSaveLeadEmail: "Один шаг: отпечаток, Face ID или код из письма.",
     profileHaveAccount: "Уже есть аккаунт?",
     profileSignIn: "Войти",
     profileSignOut: "Выйти",
@@ -145,14 +157,17 @@ export const STRINGS: Record<UiLang, UiStrings> = {
     signInTitle: "Вход",
     signInTitleReview: "Сохраните оценку в аккаунте",
     signInTitleSave: "Сохраните имя и прогресс",
-    signInLead: "Один шаг: отпечаток, Face ID или код из письма.",
+    signInLead: "Один шаг: отпечаток или Face ID.",
+    signInLeadEmail: "Один шаг: отпечаток, Face ID или код из письма.",
     signInLeadReview: "Чтобы оценка засчиталась, нужен аккаунт: один шаг.",
-    signInLeadSave: "Один шаг: отпечаток, Face ID или код из письма.",
+    signInLeadSave: "Один шаг: отпечаток или Face ID.",
+    signInLeadSaveEmail: "Один шаг: отпечаток, Face ID или код из письма.",
     yourNameInGame: "Ваше имя в игре",
     continuePasskey: "Продолжить с отпечатком или Face ID",
     createPasskey: "Впервые здесь? Создать аккаунт с отпечатком",
     passkeyCancelled: "Ничего не выбрано. Попробуйте ещё раз или создайте аккаунт, если вы здесь впервые.",
-    passkeyUnsupported: "Этот браузер не умеет отпечаток и Face ID. Войдите по почте.",
+    passkeyUnsupported: "Этот браузер не умеет отпечаток и Face ID.",
+    passkeyUnsupportedEmail: "Этот браузер не умеет отпечаток и Face ID. Войдите по почте.",
     passkeyExists: "На этом устройстве уже есть ключ для аккаунта. Нажмите «Продолжить».",
     continueAs: "Продолжить как {name}",
     emailLabel: "Почта",

@@ -10,7 +10,7 @@ import type { SignInRequest } from "../signin.ts";
 export type FlowStep = "choose" | "code";
 export type FlowBusy = "passkey" | "register" | "continue" | "email" | "code" | null;
 /** A note under the buttons. `hint` is gentle (the person dismissed a dialog), `error` is a failure. */
-export type FlowNote = { kind: "hint" | "error"; key: "passkeyCancelled" | "passkeyUnsupported" | "passkeyExists" | "failed" | "badCode" } | null;
+export type FlowNote = { kind: "hint" | "error"; key: "passkeyCancelled" | "passkeyUnsupported" | "passkeyUnsupportedEmail" | "passkeyExists" | "failed" | "badCode" } | null;
 
 export interface FlowState {
   step: FlowStep;
@@ -140,7 +140,7 @@ export class SignInFlow extends Emitter<{ change: [] }> {
     const code = error instanceof TgbError ? error.code : "";
     let note: FlowNote = { kind: "error", key: "failed" };
     if (code === "passkey_cancelled") note = { kind: "hint", key: "passkeyCancelled" };
-    else if (code === "passkey_not_supported") note = { kind: "error", key: "passkeyUnsupported" };
+    else if (code === "passkey_not_supported") note = { kind: "error", key: this.state.email ? "passkeyUnsupportedEmail" : "passkeyUnsupported" };
     else if (code === "passkey_exists") note = { kind: "hint", key: "passkeyExists" };
     else if (["invalid_code", "wrong_code", "code_expired", "too_many_attempts"].includes(code)) note = { kind: "error", key: "badCode" };
     this.set({ busy: null, note, offerRegister: offerRegister && code === "passkey_cancelled" });
