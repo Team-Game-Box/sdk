@@ -74,6 +74,8 @@ export interface ConnectOptions {
    * `signIn`), for a game that asks the name itself.
    */
   autoName?: boolean;
+  /** The built-in interface (sign-in panel, rating card, player badge): `false` turns it all off, or choose per widget and set the looks. See `UiOptions`. */
+  ui?: UiOptions | false;
   /** `"ru"` or `"en"`: the language of issued names and of the sign-in. The browser's language by default. */
   lang?: string;
 }
